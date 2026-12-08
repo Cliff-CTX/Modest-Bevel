@@ -1,0 +1,32 @@
+# Modest Bevel
+
+Runtime source is in `modest_bevel/`. Build with `python tools/build.py`.
+The extension package is independent of the full Modest addon.
+
+Before changing gestures, compare Polygon, All Stages, Edge and Vertex behavior.
+Shared bindings live in `bevel_gestures.py`, shaping-key lifetime decisions in
+`bevel_adjustment.py`, and drawing/picking geometry in `bevel_viewport.py`.
+Native bevel geometry and selection scope remain owned by the tool modules.
+
+Run the focused checks for the behavior being changed. Blender GUI regressions
+use disposable factory sessions. Verify the intended visible Blender instance
+before live edits, preserving unsaved work.
+
+Build or publish distribution ZIPs when Morris requests a release. Every
+published tag must match the extension manifest version. Release assets use
+`modest_bevel-X.Y.Z.zip`, which the updater validates before native installation.
+Preserve the existing beta license identifier unless Morris chooses another license.
+
+## Agent skills
+
+### Issue tracker
+
+Track specs and tickets locally. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Use the default triage roles. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Use one glossary and ADR directory. See `docs/agents/domain.md`.

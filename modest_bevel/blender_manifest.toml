@@ -1,0 +1,18 @@
+schema_version = "1.0.0"
+id = "modest_bevel"
+version = "0.2.0"
+name = "Modest Bevel"
+tagline = "Interactive polygon, edge and vertex bevel tools"
+maintainer = "Morris (Cliff-CTX)"
+type = "add-on"
+blender_version_min = "5.2.3"
+license = ["LicenseRef-Modest-Beta"]
+tags = ["Mesh", "Modeling"]
+website = "https://github.com/Cliff-CTX/Modest-Bevel"
+
+[permissions]
+network = "Check and download Modest Bevel releases from GitHub"
+files = "Cache verified extension updates"
+
+[build]
+paths_exclude_pattern = ["__pycache__/", "*.pyc"]
