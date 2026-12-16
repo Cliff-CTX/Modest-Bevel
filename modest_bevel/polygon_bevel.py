@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Signed polygon inset with a shaded viewport preview."""
-from .bevel_gestures import read_shortcuts, snap_state, stroke_axis, segment_steps, snapped, launch_pressed, bound_command, feature_enabled, property_enabled, gizmo_hidden
+from .bevel_gestures import read_shortcuts, snap_state, stroke_axis, segment_steps, snapped, launch_pressed, bound_command, feature_enabled, property_enabled
 from .bevel_bend import frames as bend_frames, bend as bend_rings, activation_segments
 from .bevel_options import StageOptions, Option
 from .bevel_adjustment import AdjustmentGesture
@@ -9,11 +9,10 @@ from .bevel_replay import ReplayPrefix
 from .bevel_stack_history import PolygonStackHistory, shelf
 from .bevel_lines import bind_lines, line_depth, edit_wire_color
 from .bevel_surface import SurfaceLighting, make_preview_shader, face_material, DEPTH_OFFSET_GLSL
-from .bevel_ui import route_interface, update_capture, gesture_context
 from .bevel_subdivision import SubdivisionPreview, ModifierEditVisibility, mesh_batches, ROLE_LAYER, CAP, SPAN, ACTIVE, HIDDEN
 from .bevel_gestures import OperationSections, operation_section
-from .bevel_bindings import translate, undo_requested
-from . import bevel_readout, bevel_feedback, bevel_status
+from .bevel_bindings import undo_requested
+from . import bevel_feedback, bevel_status, bevel_session
 from . import bevel_numbers
 import bmesh
 import bpy
@@ -23,7 +22,6 @@ from time import monotonic
 from mathutils import Quaternion, Vector
 from bpy.props import BoolProperty, EnumProperty, FloatProperty, IntProperty, StringProperty
 from .bevel_viewport import BevelViewport
-from .bevel_gizmo_groups import state as gizmo_state
 from gpu_extras.batch import batch_for_shader
 from bpy.app.handlers import persistent
 
@@ -564,17 +562,8 @@ class MODESTBEVEL_OT_polygon_bevel(PolygonStackHistory, BevelViewport, InsetOpti
         self.handle_center = self.center.copy()
 
     def readout_property(self):
-        if self.chain_gesture and self.chain_gesture['moved']:
-            return self.chain_gesture['prop']
-        held = getattr(self, 'held_adjustment', None)
-        if held and self.adjustment.moved:
-            return self.adjusted_property(held[0])
-        if self.segment_drag and self.segment_moved:
-            return 'cage_segments' if self.in_cage() else 'segments'
-        if self.drag:
-            if self.handle_drag:
-                return 'inset' if self.handle_drag[0] == 'inset' else 'shift'
-            return {'Inset':'inset','Shift':'shift'}.get(self.axis or self.stroke_axis)
+        activity=self.adjustment_activity()
+        return activity.readout_property if activity else None
 
     def refresh_shape(self):
         self.segments = activation_segments(self.segments, self.bend_angle, self.bend_activation_angle)
@@ -1096,43 +1085,22 @@ class MODESTBEVEL_OT_polygon_bevel(PolygonStackHistory, BevelViewport, InsetOpti
         self.suspend_fallback()
         self.header()
 
+    def session_alive(self):
+        return self.base is not None
+
     def modal(self, context, event):
-        event = translate(self, event)
-        try:
-            feedback_result = bevel_feedback.input_event(self, context, event)
-            if feedback_result is not None:
-                if not feedback_result & {'FINISHED','CANCELLED'}:
-                    bevel_status.update(self, context)
-                return feedback_result
-            routed = route_interface(self, context, event)
-            if routed is not None:
-                return routed
-            with gesture_context(self,context):
-                hidden = gizmo_hidden(self)
-                before_group = gizmo_state(self)
-                event, routed_gizmo = self.gizmo_input(context, event)
-                result = routed_gizmo if routed_gizmo is not None else self.handle(context, event)
-                if not result & {'FINISHED','CANCELLED'}:
-                    self.update_gizmo_group(before_group, event)
-                update_capture(self,event,result)
-                if self.base is not None and not event.type.startswith('TIMER'):
-                    if hidden != gizmo_hidden(self) or before_group != gizmo_state(self):
-                        self.region.tag_redraw()
-                    bevel_numbers.observe(self)
-                    bevel_readout.update(self, context, event)
-                    bevel_feedback.update(self, context, event)
-                    if 'PASS_THROUGH' in result:
-                        bevel_status.clear(self)
-                    else:
-                        bevel_status.update(self, context)
-                return result
-        except Exception as exc:
-            self.cleanup()
-            self.report({'ERROR'}, str(exc))
-            return {'CANCELLED'}
+        return bevel_session.modal(self, context, event)
 
     def settings(self):
         return self.inset, self.shift, self.segments, self.individual, self.inset_options(), self.has_value
+
+    def numeric_scope(self):
+        return (len(self.previous_stages), self.join_bands, self.profile_mode,
+                self.stage_selection.cursor, self.stage_selection.anchor, self.walk_cage)
+
+    def numeric_target_for(self, prop):
+        chain=self.chain_started is not None or self.stage_selection.active
+        return bevel_numbers.NumericTarget(prop, self.numeric_scope(), chain)
 
     def numeric_begin(self, prop, chain):
         selection = self.walking_scope()
@@ -1151,9 +1119,9 @@ class MODESTBEVEL_OT_polygon_bevel(PolygonStackHistory, BevelViewport, InsetOpti
         prefix = tuple(self.previous_stages)
         self.history[self.history_pos] = StageCheckpoint(self.settings(), prefix)
         states = [h[-1] for h in prefix] + [self.settings()]
-        return dict(selection=selection, state=self.settings(), prefix=prefix, states=states,
+        return bevel_numbers.NumericEdit(dict(selection=selection, state=self.settings(), prefix=prefix, states=states,
                     effective=resolved_stages(states), counts=self.selected_counts(),
-                    mouse_strokes=list(getattr(self,'mouse_strokes',[])))
+                    mouse_strokes=list(getattr(self,'mouse_strokes',[]))), absolute=bool(selection))
 
     def numeric_allowed(self, context, prop, chain):
         if chain and not self.walking_scope() and not feature_enabled(context,'all_stages',self):

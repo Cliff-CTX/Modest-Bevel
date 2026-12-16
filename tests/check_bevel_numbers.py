@@ -212,7 +212,7 @@ def run():
     event('WINDOW_DEACTIVATE','NOTHING')
     assert tool.numeric_entry is None and math.isclose(tool.shift,.0005,rel_tol=1e-5)
     event('R')
-    assert tool.numeric_target[1] != num.scope(tool)
+    assert tool.numeric_target[1] != tool.numeric_scope()
     event('NUMPAD_7')
     assert tool.numeric_entry is None
     tool.shift = .01
@@ -301,7 +301,7 @@ def run():
         event(k,x=100)
         event(k,'RELEASE',x=100)
         assert tool.drag is None and tool in edge._active.values()
-        tool.numeric_target = (prop, num.scope(tool), False)
+        tool.numeric_target = num.NumericTarget(prop, tool.numeric_scope(), False)
         original = tool.amount
         event('NUMPAD_1')
         text('mm/2')

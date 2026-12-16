@@ -64,15 +64,11 @@ def label(tool, context, prop):
     if getattr(tool, 'numeric_entry', None):
         return bevel_numbers.label(tool)
     field = tool.properties.bl_rna.properties[prop]
-    value = getattr(tool, prop)
-    gesture = getattr(tool, 'chain_gesture', None)
-    selected_change = bool(gesture and gesture.get('selection'))
-    if selected_change:
-        value = gesture['delta']
+    display = tool.readout_value(prop)
+    value = display.value
     units = context.scene.unit_settings
-    if prop == 'segments' and getattr(tool, 'drag_counts', None):
-        counts = tool.last_drag_counts
-        lo, hi = min(counts), max(counts)
+    if display.counts:
+        lo, hi = min(display.counts), max(display.counts)
         number = str(lo) if lo == hi else f'{lo}–{hi}'
     elif field.subtype == 'DISTANCE' and units.system != 'NONE':
         number = bpy.utils.units.to_string(units.system, 'LENGTH', value * units.scale_length, precision=4)
@@ -82,7 +78,7 @@ def label(tool, context, prop):
         return f'Amount  {value:.4g}%'
     else:
         number = f'{value:.4g}'
-    return f'{field.name}{" change" if selected_change else ""}  {number}'
+    return f'{field.name}{" change" if display.is_change else ""}  {number}'
 
 
 def draw(tool, context):

@@ -187,8 +187,7 @@ def gizmo_hidden(tool):
     # All handles yield during an adjustment; completed functions return at idle.
     return bool(not bpy.context.preferences.addons[__package__].preferences.bevel_show_gizmo
                 or getattr(tool,'axis',None) or tool.popup_open or tool.numeric_entry
-                or tool.drag or getattr(tool,'segment_drag',None)
-                or getattr(tool,'held_adjustment',None) or getattr(tool,'chain_gesture',None))
+                or tool.adjustment_activity())
 
 
 def draw_appearance_preferences(layout, prefs):

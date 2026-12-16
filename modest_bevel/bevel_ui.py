@@ -10,20 +10,8 @@ from . import bevel_status
 
 def gesture_key(tool):
     """The active adjustment's canonical key, excluding tap-latched controls."""
-    chain = getattr(tool,'chain_gesture',None)
-    if chain:
-        key,adjustment = chain['key'],tool.chain_adjustment
-    elif getattr(tool,'held_adjustment',None):
-        key,adjustment = tool.held_adjustment[0],tool.adjustment
-    elif getattr(tool,'segment_drag',None) is not None:
-        return 'RIGHTMOUSE'
-    elif getattr(tool,'drag',None):
-        drag = tool.drag
-        key = drag['key'] if isinstance(drag,dict) else 'LEFTMOUSE'
-        adjustment = tool.adjustment
-    else:
-        return None
-    return None if adjustment.key==key and adjustment.latched else key
+    activity=tool.adjustment_activity()
+    return activity.capture_key if activity else None
 
 
 def update_capture(tool, event, result):

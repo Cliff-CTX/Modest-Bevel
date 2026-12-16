@@ -1,15 +1,12 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Discover and verify Modest Bevel release archives, including private releases."""
+"""Discover and verify public Modest Bevel release archives."""
 from dataclasses import dataclass
 import hashlib
 from io import BytesIO
 import json
-import os
 from pathlib import Path, PurePosixPath
 import re
-import shutil
 import stat
-import subprocess
 import tempfile
 import tomllib
 from urllib.parse import urlsplit
@@ -30,19 +27,6 @@ class Release:
     url: str
     digest: str
     size: int
-
-
-def credentials(token=''):
-    value = token or os.environ.get('MODEST_BEVEL_GITHUB_TOKEN') or os.environ.get('GH_TOKEN') or os.environ.get('GITHUB_TOKEN')
-    if value:
-        return value.strip()
-    executable = shutil.which('gh')
-    if executable:
-        result = subprocess.run([executable, 'auth', 'token', '--hostname', 'github.com'], capture_output=True, text=True,
-                                timeout=5, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
-        if result.returncode == 0:
-            return result.stdout.strip()
-    return ''
 
 
 def version_key(version):
@@ -78,7 +62,7 @@ def checked_url(url, hosts):
         raise ValueError('Unexpected update download host')
 
 
-def request(url, hosts, token, *, binary=False, timeout=15):
+def request(url, hosts, *, binary=False, timeout=15):
     class Redirect(HTTPRedirectHandler):
         def redirect_request(self, req, fp, code, message, headers, new_url):
             checked_url(new_url, hosts)
@@ -89,14 +73,11 @@ def request(url, hosts, token, *, binary=False, timeout=15):
 
     checked_url(url, hosts)
     headers = {'User-Agent': 'Modest-Bevel', 'Accept': 'application/octet-stream' if binary else 'application/vnd.github+json'}
-    if token and urlsplit(url).netloc == 'api.github.com':
-        headers['Authorization'] = f'Bearer {token}'
     return build_opener(Redirect()).open(Request(url, headers=headers), timeout=timeout)
 
 
-def check(installed, token=''):
-    token = credentials(token)
-    with request(f'{API_ROOT}/releases?per_page=20', {'api.github.com'}, token) as response:
+def check(installed):
+    with request(f'{API_ROOT}/releases?per_page=20', {'api.github.com'}) as response:
         data = response.read(2*1024*1024+1)
     if len(data) > 2*1024*1024:
         raise ValueError('GitHub release list is too large')
@@ -127,14 +108,13 @@ def validate_archive(data, release):
             raise ValueError('The update manifest does not match this Modest Bevel release')
 
 
-def download(directory, release, token=''):
-    token = credentials(token)
+def download(directory, release):
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
     destination = directory / f'modest_bevel-{release.version}.zip'
     with tempfile.TemporaryDirectory(dir=directory) as temporary:
         staging = Path(temporary) / destination.name
-        with request(release.url, ASSET_HOSTS, token, binary=True, timeout=30) as response:
+        with request(release.url, ASSET_HOSTS, binary=True, timeout=30) as response:
             data = response.read(release.size+1)
         validate_archive(data, release)
         staging.write_bytes(data)

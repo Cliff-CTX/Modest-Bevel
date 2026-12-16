@@ -4,6 +4,7 @@ import ast
 import math
 import operator
 import re
+from typing import NamedTuple
 
 
 METRIC = {'mm': .001, 'cm': .01, 'dm': .1, 'm': 1., 'dam': 10., 'hm': 100., 'km': 1000.}
@@ -115,20 +116,25 @@ def sample_unit(tool, context):
     tool.numeric_size_unit_imperial = 'in' if size < .9144 else 'ft' if size < 1609.344 else 'mi'
 
 
-def scope(tool):
-    if hasattr(tool, 'previous_stages'):
-        return (len(tool.previous_stages), tool.join_bands, tool.profile_mode, tool.stage_selection.cursor, tool.stage_selection.anchor, tool.walk_cage)
-    return (tool.amount_field(),)
+class NumericTarget(NamedTuple):
+    prop: str
+    scope: tuple
+    chain: bool
+
+    def valid_for(self, tool):
+        return self.scope == tool.numeric_scope()
+
+
+class NumericEdit(NamedTuple):
+    snapshot: object
+    absolute: bool = False
 
 
 def observe(tool):
-    """Remember the target while a drag is active, before release clears it."""
-    if tool.numeric_entry:
-        return
-    prop = tool.readout_property()
-    if prop:
-        chain = getattr(tool, 'chain_started', None) is not None or bool(getattr(tool, 'stage_selection', None) and tool.stage_selection.active)
-        tool.numeric_target = (prop, scope(tool), chain)
+    """Remember an owned target before releasing its adjustment."""
+    if tool.numeric_entry:return
+    prop=tool.readout_property()
+    if prop:tool.numeric_target=tool.numeric_target_for(prop)
 
 
 def distance_unit(tool, context):
@@ -152,10 +158,10 @@ def begin(tool, context, prop, chain=False):
         unit = distance_unit(tool, context)
     elif field.subtype == 'ANGLE':
         unit = 'rad' if units.system_rotation == 'RADIANS' else 'deg'
-    snapshot = tool.numeric_begin(prop, chain)
-    tool.numeric_target = (prop, scope(tool), chain)
-    tool.numeric_entry = dict(absolute=bool(isinstance(snapshot,dict) and snapshot.get('selection')), prop=prop, chain=chain, text='', error='Type a number', unit=unit,
-                              scale=units.scale_length, snapshot=snapshot, explicit=None,
+    edit = tool.numeric_begin(prop, chain)
+    tool.numeric_target = NumericTarget(prop, tool.numeric_scope(), chain)
+    tool.numeric_entry = dict(absolute=edit.absolute, prop=prop, chain=chain, text='', error='Type a number', unit=unit,
+                              scale=units.scale_length, snapshot=edit.snapshot, explicit=None,
                               mode=context.preferences.addons[__package__].preferences.bevel_numeric_units)
     tool.region.tag_redraw()
 
@@ -217,7 +223,7 @@ def handle(tool, context, event):
         if not press or key not in NUMPAD or event.ctrl or event.alt or event.oskey:
             return None
         target = tool.numeric_target
-        if target is None or target[1] != scope(tool):
+        if target is None or not target.valid_for(tool):
             from .bevel_gestures import bound_command
             if bound_command(context, event, '3D View', {'view3d.view_selected', 'view3d.view_all'}):
                 return None  # Let the tool frame its source selection.
@@ -227,10 +233,10 @@ def handle(tool, context, event):
             else:
                 tool.report({'INFO'}, 'Drag a bevel control before typing')
             return {'RUNNING_MODAL'}
-        if not tool.numeric_allowed(context, target[0], target[2]):
+        if not tool.numeric_allowed(context, target.prop, target.chain):
             tool.report({'INFO'}, 'Enable this feature in Modest Bevel preferences to edit it')
             return {'RUNNING_MODAL'}
-        begin(tool, context, target[0], target[2])
+        begin(tool, context, target.prop, target.chain)
         entry = tool.numeric_entry
     if key == 'WINDOW_DEACTIVATE':
         close(tool, False)

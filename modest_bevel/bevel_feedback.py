@@ -8,7 +8,7 @@ import gpu
 from bpy.props import BoolProperty, FloatProperty, FloatVectorProperty
 from gpu_extras.batch import batch_for_shader
 
-from . import bevel_numbers, bevel_readout
+from . import bevel_readout
 from .bevel_gestures import redraw_gizmos, snap_state
 from .bevel_ui import source_signature, route_interface
 
@@ -53,19 +53,10 @@ def current_property(tool):
     prop = tool.readout_property()
     if prop:
         return prop
-    chain = getattr(tool, 'chain_gesture', None)
-    if chain and chain['prop']:
-        return chain['prop']
-    held = getattr(tool, 'held_adjustment', None)
-    if held:
-        return tool.adjusted_property(held[0])
-    if getattr(tool, 'segment_drag', None) is not None:
-        return 'segments'
-    drag = getattr(tool, 'drag', None)
-    if isinstance(drag, dict) and drag['axis']:
-        return drag['axis'][0]
+    activity=tool.adjustment_activity()
+    if activity and activity.prop:return activity.prop
     target = tool.numeric_target
-    return target[0] if target and target[1] == bevel_numbers.scope(tool) else None
+    return target.prop if target and target.valid_for(tool) else None
 
 
 def lines(tool, context):

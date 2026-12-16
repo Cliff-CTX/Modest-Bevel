@@ -7,7 +7,7 @@ from bpy_extras.view3d_utils import location_3d_to_region_2d, region_2d_to_locat
 from gpu_extras.batch import batch_for_shader
 from . import bevel_readout, bevel_feedback
 from . import bevel_gizmo_groups as groups
-from .bevel_bindings import CANONICAL as DEFAULTS
+from .bevel_activity import AdjustmentOwner
 from .bevel_gestures import gizmo_scale, gizmo_hidden
 
 
@@ -49,7 +49,7 @@ def picked_handle(handles, mouse, scale, tip_scale=1, stem_width=1.4):
     return None
 
 
-class BevelViewport:
+class BevelViewport(AdjustmentOwner):
     """Use the operator's object, region, anchor axes and surface shader.
 
     Operators own their draw handler lifetime and expose readout_property().
@@ -71,32 +71,6 @@ class BevelViewport:
     def update_gizmo_group(self, previous=None, event=None):
         current = groups.state(self)
         groups.completed(self, previous, current, event)
-
-    def end_gizmo_adjustment(self):
-        chain = getattr(self, 'chain_gesture', None)
-        held = getattr(self, 'held_adjustment', None)
-        drag = getattr(self, 'drag', None)
-        adjustment = self.chain_adjustment if chain else self.adjustment
-        key = (chain['key'] if chain else held[0] if held else
-               drag['key'] if isinstance(drag, dict) else
-               'RIGHTMOUSE' if getattr(self, 'segment_drag', None) is not None else None)
-        if key and not adjustment.latched:
-            action = next((name for name, binding in DEFAULTS.items() if binding == key), None)
-            physical = self.physical_actions.get(action, key)
-            if physical != 'LEFTMOUSE':
-                self.gizmo_ignored_releases.add(physical)
-        if chain:
-            self.end_chain_gesture()
-        self.checkpoint()
-        self.adjustment.cancel()
-        if hasattr(self, 'chain_adjustment'):
-            self.chain_adjustment.cancel()
-            self.chain_tap = None
-        self.drag = None
-        if hasattr(self, 'held_adjustment'):
-            self.held_adjustment = self.segment_drag = self.handle_drag = None
-            self.last_click = self.click_origin = None
-            self.await_axis_press = True
 
     def gizmo_input(self, context, event):
         return groups.input_event(self, context, event, gizmo_scale(context))

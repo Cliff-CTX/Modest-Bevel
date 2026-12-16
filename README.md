@@ -1,6 +1,6 @@
 # Modest Bevel
 
-**0.4.1 beta:** optional feature sections start unchecked on a fresh install.
+**0.4.2 beta:** optional feature sections start unchecked on a fresh install.
 Core Polygon, Edge and Vertex Bevel remain enabled. Open Preferences to add
 features at your own pace; saved explicit preferences are respected.
 The Help button at the bottom of preferences opens the bundled offline
@@ -129,8 +129,7 @@ Downloads are checked against GitHub's SHA-256 digest and installed through
 Blender's native extension installer. Only published versioned ZIP releases are used.
 
 The repository and release downloads are public; no GitHub account or token is
-required. Optional tokens can still be used for authenticated API requests.
-Tokens entered in Blender are excluded from saved preferences.
+required. The updater uses public downloads directly.
 
 When upgrading from 0.2.0, install the new ZIP once using Install from Disk.
 That older updater does not recognize the bundled manual. Later versions can

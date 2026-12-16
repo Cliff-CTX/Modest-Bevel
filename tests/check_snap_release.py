@@ -44,8 +44,8 @@ def run():
         assert getattr(bpy.ops.mesh,'modestbevel_'+kind+'_bevel')('INVOKE_DEFAULT')=={'RUNNING_MODAL'}
         return next(iter(poly._sessions.values() if kind=='polygon' else edge_bevel._active.values()))
 
-    shaping={'V':'bend_angle','Z':'bend_direction','T':'twist','D':'profile',
-             'F':'profile_bias','S':'segment_bias','C':'mirrored_bias'}
+    shaping={'V':'bend_angle','C':'bend_direction','T':'twist','D':'profile',
+             'F':'profile_bias','S':'segment_bias','Z':'mirrored_bias'}
     for key,prop in shaping.items():
         for key_first in (False,True):
             tool=start()

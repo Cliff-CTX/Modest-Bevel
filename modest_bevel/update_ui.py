@@ -5,7 +5,7 @@ from pathlib import Path
 import tomllib
 
 import bpy
-from bpy.props import BoolProperty, StringProperty
+from bpy.props import BoolProperty
 from . import releases
 
 
@@ -22,8 +22,6 @@ class UpdatePreferences:
     automatic_update_checks: BoolProperty(name='Check for Updates on Startup', default=True)
     automatic_install_updates: BoolProperty(name='Automatically Install Updates', default=True,
         description='Install verified newer releases when no Modest Bevel operation is active')
-    github_token: StringProperty(name='GitHub Token (This Session)', subtype='PASSWORD', options={'SKIP_SAVE'},
-        description='For a private repository. Alternatively use a GitHub CLI login or MODEST_BEVEL_GITHUB_TOKEN')
 
 
 def preferences():
@@ -70,7 +68,7 @@ def start_download(*, automatic=False):
         return False
     _download_automatic = automatic
     directory = bpy.utils.extension_path_user(__package__, path='updates', create=True)
-    return start('DOWNLOAD', releases.download, directory, _available, preferences().github_token)
+    return start('DOWNLOAD', releases.download, directory, _available)
 
 
 def poll():
@@ -94,7 +92,7 @@ def poll():
             if not bpy.app.timers.is_registered(install_when_idle):
                 bpy.app.timers.register(install_when_idle, first_interval=.2)
     except Exception as error:
-        _status = f'Update failed: {error}. Private releases need GitHub authentication.'
+        _status = f'Update failed: {error}'
     redraw()
     return .2 if _task else None
 
@@ -134,7 +132,7 @@ def install_when_idle():
 def startup():
     prefs = preferences()
     if prefs and prefs.automatic_update_checks and repository() and bpy.app.online_access:
-        start('CHECK', releases.check, VERSION, prefs.github_token)
+        start('CHECK', releases.check, VERSION)
     return None
 
 
@@ -147,7 +145,7 @@ class MODESTBEVEL_OT_check_update(bpy.types.Operator):
         if not bpy.app.online_access:
             self.report({'INFO'}, 'Enable Allow Online Access to check GitHub')
             return {'CANCELLED'}
-        return {'FINISHED'} if start('CHECK', releases.check, VERSION, preferences().github_token) else {'CANCELLED'}
+        return {'FINISHED'} if start('CHECK', releases.check, VERSION) else {'CANCELLED'}
 
 
 class MODESTBEVEL_OT_install_update(bpy.types.Operator):
@@ -167,8 +165,6 @@ def draw(layout, context):
     prefs = preferences()
     body.prop(prefs, 'automatic_update_checks')
     body.prop(prefs, 'automatic_install_updates')
-    body.prop(prefs, 'github_token')
-    body.label(text='Private repository access can use your GitHub CLI login.')
     row = body.row()
     row.enabled = _task is None and bpy.app.online_access
     row.operator('modest_bevel.check_update', icon='FILE_REFRESH')

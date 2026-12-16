@@ -8,6 +8,12 @@ Shared bindings live in `bevel_gestures.py`, shaping-key lifetime decisions in
 `bevel_adjustment.py`, and drawing/picking geometry in `bevel_viewport.py`.
 Native bevel geometry and selection scope remain owned by the tool modules.
 
+`bevel_session.py` owns modal event ordering for Polygon and LiveBevel.
+`bevel_activity.py` owns adjustment activity observed by gizmos, capture and
+feedback; observers must not decode gesture storage themselves.
+Numeric edit targets and scope validity are supplied by each tool. Numeric
+entry treats their snapshots as opaque and uses the tool's absolute/delta policy.
+
 Run the focused checks for the behavior being changed. Blender GUI regressions
 use disposable factory sessions. Verify the intended visible Blender instance
 before live edits, preserving unsaved work.

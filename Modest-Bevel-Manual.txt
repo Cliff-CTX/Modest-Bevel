@@ -1,11 +1,11 @@
-MODEST BEVEL 0.4.1 BETA
+MODEST BEVEL 0.4.2 BETA
 =======================
 Interactive polygon, edge and vertex beveling for Blender 5.2.3 or newer.
 
 INSTALL
 -------
 Preferences > Get Extensions > menu > Install from Disk.
-Choose modest_bevel-0.4.1.zip, then enable Modest Bevel.
+Choose modest_bevel-0.4.2.zip, then enable Modest Bevel.
 Settings: Preferences > Add-ons > Modest Bevel.
 The Help button at the bottom opens this offline guide in your text viewer.
 Updating from 0.2.0: install this ZIP manually using Install from Disk.

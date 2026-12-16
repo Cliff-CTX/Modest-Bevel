@@ -48,9 +48,8 @@ def message(tool, context):
                              'twist','bend_angle','bend_direction'}
         if shaping:
             key = keys[action]
-            chain = getattr(tool, 'chain_gesture', None)
-            adjustment = tool.chain_adjustment if chain else tool.adjustment
-            parts.append(f'{key}/{keys["drag"]} Confirm' if adjustment.latched else f'Release {key} Stop')
+            activity = tool.adjustment_activity()
+            parts.append(f'{key}/{keys["drag"]} Confirm' if activity.latched else f'Release {key} Stop')
             parts.append(f'Double-{key} Reset')
         else:
             parts.append('Release to stop')

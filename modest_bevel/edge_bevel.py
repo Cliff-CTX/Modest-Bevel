@@ -6,14 +6,12 @@ import gpu
 from bpy.app.handlers import persistent
 from mathutils import Vector
 from .bevel_viewport import BevelViewport
-from .bevel_gizmo_groups import state as gizmo_state
 from .bevel_adjustment import AdjustmentGesture
-from .bevel_ui import route_interface, update_capture, gesture_context
 from .bevel_gestures import OperationSections, operation_section
-from .bevel_bindings import translate, undo_requested
-from . import bevel_readout, bevel_feedback, bevel_status
+from .bevel_bindings import undo_requested
+from . import bevel_feedback, bevel_status, bevel_session
 from . import bevel_numbers
-from .bevel_gestures import read_shortcuts, snap_state, stroke_axis, segment_steps, snapped, bound_command, feature_enabled, property_enabled, gizmo_hidden
+from .bevel_gestures import read_shortcuts, snap_state, stroke_axis, segment_steps, snapped, bound_command, feature_enabled, property_enabled
 from time import monotonic
 from bpy.props import BoolProperty, EnumProperty, FloatProperty, IntProperty
 
@@ -700,40 +698,11 @@ class LiveBevel(BevelViewport):
             self.history.append(state)
             self.cursor += 1
 
+    def session_alive(self):
+        return bool(self.sources)
+
     def modal(self, context, event):
-        event = translate(self, event)
-        try:
-            feedback_result = bevel_feedback.input_event(self, context, event)
-            if feedback_result is not None:
-                if not feedback_result & {'FINISHED','CANCELLED'}:
-                    bevel_status.update(self, context)
-                return feedback_result
-            routed = route_interface(self, context, event)
-            if routed is not None:
-                return routed
-            with gesture_context(self,context):
-                hidden = gizmo_hidden(self)
-                before_group = gizmo_state(self)
-                event, routed_gizmo = self.gizmo_input(context, event)
-                result = routed_gizmo if routed_gizmo is not None else self.handle(context, event)
-                if not result & {'FINISHED','CANCELLED'}:
-                    self.update_gizmo_group(before_group, event)
-                update_capture(self,event,result)
-                if self.sources and not event.type.startswith('TIMER'):
-                    if hidden != gizmo_hidden(self) or before_group != gizmo_state(self):
-                        self.region.tag_redraw()
-                    bevel_numbers.observe(self)
-                    bevel_readout.update(self, context, event)
-                    bevel_feedback.update(self, context, event)
-                    if 'PASS_THROUGH' in result:
-                        bevel_status.clear(self)
-                    else:
-                        bevel_status.update(self, context)
-                return result
-        except Exception as exc:
-            self.cleanup()
-            self.report({'ERROR'}, str(exc))
-            return {'CANCELLED'}
+        return bevel_session.modal(self, context, event)
 
     def release_snap(self, event):
         d = self.drag
@@ -743,14 +712,20 @@ class LiveBevel(BevelViewport):
             self.adjustment.rebase(event)
 
     def readout_property(self):
-        if self.drag and self.drag['moved'] and self.drag['axis']:
-            return self.drag['axis'][0]
+        activity=self.adjustment_activity()
+        return activity.readout_property if activity else None
+
+    def numeric_scope(self):
+        return (self.amount_field(),)
+
+    def numeric_target_for(self, prop):
+        return bevel_numbers.NumericTarget(prop, self.numeric_scope(), False)
 
     def numeric_begin(self, prop, chain):
         self.drag = None
         self.adjustment.cancel()
         self.checkpoint()
-        return self.state()
+        return bevel_numbers.NumericEdit(self.state())
 
     def numeric_allowed(self, context, prop, chain):
         return property_enabled(context,prop,self)

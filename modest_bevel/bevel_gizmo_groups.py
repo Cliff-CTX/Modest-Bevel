@@ -19,11 +19,7 @@ from .bevel_bindings import undo_requested
 GROUPS = {'profile':('PROFILE',('profile',)), 'twist':('TWIST',('twist',)),
           'bend_angle':('BEND',('bend_angle','bend_direction')),
           'bend_direction':('BEND',('bend_angle','bend_direction'))}
-ALIASES = {'edge_bevel_profile':'profile','edge_bevel_segments':'segments',
-           'miter_offset':'support','amount':'inset','percent':'inset',
-           'span_profile':'profile','span_profile_bias':'profile_bias',
-           'span_segment_bias':'segment_bias','span_bias':'mirrored_bias',
-           'span_twist':'twist'}
+
 
 
 @dataclass(frozen=True)
@@ -51,24 +47,9 @@ class GroupLayout:
 
 def state(tool):
     """The active gesture, even while its gizmos are hidden."""
-    chain=getattr(tool,'chain_gesture',None)
-    held=getattr(tool,'held_adjustment',None)
-    drag=getattr(tool,'drag',None)
-    action=None
-    if chain:
-        action=tool.key_actions.get(chain['key'],chain['prop'])
-    elif held:
-        action=tool.key_actions.get(held[0])
-    elif getattr(tool,'segment_drag',None) is not None:
-        action='segments'
-    elif isinstance(drag,dict):
-        action=drag['axis'][0] if drag['axis'] else 'bevel'
-    elif drag:
-        handle=getattr(tool,'handle_drag',None)
-        action=handle[0] if handle else 'bevel'
-    if action is None:
-        return None
-    action=ALIASES.get(action,action)
+    activity=tool.adjustment_activity()
+    if activity is None or activity.action is None:return None
+    action=activity.action
     name,actions=GROUPS.get(action,('BEVEL',()))
     return GroupState(name,action,actions,scope_label(tool))
 
