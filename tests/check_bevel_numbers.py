@@ -92,6 +92,11 @@ def run():
         event('NUMPAD_ENTER','RELEASE')
         assert tool.numeric_entry is None
 
+    def choose_control(action):
+        point=tool.handles(context)[action][2]
+        event('LEFTMOUSE',x=point.x,y=point.y)
+        event('LEFTMOUSE','RELEASE',x=point.x,y=point.y)
+
     def cancel():
         event('ESC')
         event('ESC','RELEASE')
@@ -132,7 +137,7 @@ def run():
     tool.segments=4
     tool.refresh_shape()
     for action in ('profile','twist','profile_bias','segment_bias','mirrored_bias'):
-        k=tool.action_keys[action]
+        k=tool.physical_actions[action]
         event(k)
         event(k,'RELEASE')
         assert tool.held_adjustment and tool.adjustment.latched, action
@@ -152,9 +157,10 @@ def run():
     tool.numeric_target=None
     event('NUMPAD_2')
     assert not tool.numeric_entry and tool in poly._sessions.values()
-    event('Y')
+    choose_control('shift')
+    event('NUMPAD_2')
     assert gestures.gizmo_hidden(tool)
-    text('20mm')
+    text('0mm')
     assert math.isclose(tool.shift,.02,rel_tol=1e-5)
     assert 'mm' in bevel_readout.label(tool,context,'shift') and tool.cursor_readout
     # Keep real focus inside the disposable viewport during this drawing tick;
@@ -214,16 +220,16 @@ def run():
     tool.refresh_shape()
     tool.checkpoint()
     count = len(tool.previous_stages)
-    event(tool.action_keys['profile'])
+    event(tool.physical_actions['profile'])
     assert gestures.gizmo_hidden(tool)
     event('MOUSEMOVE','NOTHING',x=70)
     assert event('MIDDLEMOUSE')=={'PASS_THROUGH'}
-    event(tool.action_keys['profile'],'RELEASE')
+    event(tool.physical_actions['profile'],'RELEASE')
     assert not gestures.gizmo_hidden(tool) and len(tool.previous_stages)==count
     event('SPACE')
-    event(tool.action_keys['twist'])
+    event(tool.physical_actions['twist'])
     event('MOUSEMOVE','NOTHING',x=70)
-    event(tool.action_keys['twist'],'RELEASE',x=70)
+    event(tool.physical_actions['twist'],'RELEASE',x=70)
     event('SPACE','RELEASE')
     prefs.bevel_enable_twist = False
     event('NUMPAD_9')
@@ -248,12 +254,12 @@ def run():
     accept()
     event('DOWN_ARROW')
     # A unit letter must stay in the expression, even when C/D are modal actions.
-    event('X')
-    text('(2+3)*2cm')
+    choose_control('inset')
+    event('NUMPAD_2')
+    text('*5cm')
     accept()
     assert math.isclose(tool.inset,.1,rel_tol=1e-5)
-    event('X')
-    text('1')
+    event('NUMPAD_1')
     accept()
     assert math.isclose(tool.inset,.01,rel_tol=1e-5)
     # Finish normally and let the host perform its Undo boundary.
@@ -285,7 +291,7 @@ def run():
         event('MOUSEMOVE','NOTHING',x=50)
         event('LEFTMOUSE','RELEASE',x=50)
         assert not gestures.gizmo_hidden(tool)
-        k=tool.action_keys['profile']
+        k=tool.physical_actions['profile']
         event(k)
         event(k,'RELEASE')
         assert tool.drag and tool.adjustment.latched
@@ -305,10 +311,10 @@ def run():
         event('Z',ctrl=True)
         event('Z','RELEASE',ctrl=True)
         assert tool.amount==original
-        event(tool.action_keys['profile'])
+        event(tool.physical_actions['profile'])
         assert gestures.gizmo_hidden(tool)
         assert event('MIDDLEMOUSE')=={'PASS_THROUGH'}
-        event(tool.action_keys['profile'],'RELEASE')
+        event(tool.physical_actions['profile'],'RELEASE')
         assert not tool.drag and not gestures.gizmo_hidden(tool)
         event('RIGHTMOUSE')
         event('MOUSEMOVE','NOTHING',x=80)

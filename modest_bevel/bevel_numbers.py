@@ -222,7 +222,7 @@ def handle(tool, context, event):
             if bound_command(context, event, '3D View', {'view3d.view_selected', 'view3d.view_all'}):
                 return None  # Let the tool frame its source selection.
             if hasattr(tool, 'action_hint'):
-                tool.action_hint = 'Drag a control first, or press X/Y for inset/extrusion'
+                tool.action_hint = 'Adjust a bevel control before typing'
                 tool.header()
             else:
                 tool.report({'INFO'}, 'Drag a bevel control before typing')

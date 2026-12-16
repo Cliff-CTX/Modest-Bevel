@@ -134,6 +134,8 @@ class ModalShortcutPrefs:
         ('SHIFT','Shift',''),('CTRL','Ctrl',''),('ALT','Alt','')],
         description='Hold while scrolling: down into stack history, up toward Current. Only while Polygon Bevel is idle')
     bevel_show_gizmo: BoolProperty(name='Gizmo', default=True, update=redraw_gizmos)
+    bevel_show_shaping_gizmos: BoolProperty(name='Additional Shaping Gizmos', default=False, update=redraw_gizmos,
+        description='Show used Profile, Twist and Bend controls beside the main gizmo; turning this off keeps the original handles')
     bevel_key_layout: StringProperty(default=DEFAULT_LAYOUT, options={'HIDDEN'})
     bevel_bindings: StringProperty(default='', options={'HIDDEN'})
     bevel_extend_modifier: EnumProperty(name='Extend Stage Selection', default='SHIFT', items=[('SHIFT','Shift',''),('CTRL','Ctrl',''),('ALT','Alt','')])
@@ -182,7 +184,7 @@ def gizmo_scale(context):
 
 
 def gizmo_hidden(tool):
-    # Ordinary handles yield to the active adjustment's grouped gizmo.
+    # All handles yield during an adjustment; completed functions return at idle.
     return bool(not bpy.context.preferences.addons[__package__].preferences.bevel_show_gizmo
                 or getattr(tool,'axis',None) or tool.popup_open or tool.numeric_entry
                 or tool.drag or getattr(tool,'segment_drag',None)
@@ -201,7 +203,7 @@ def draw_appearance_preferences(layout, prefs):
             'polygon_bevel_hidden_color','polygon_bevel_hidden_opacity',
             'polygon_bevel_cap_hidden_color','polygon_bevel_cap_hidden_opacity',
             'polygon_bevel_use_blender_width','polygon_bevel_line_width','polygon_bevel_cap_width')),
-        ('Gizmo', tuple('bevel_gizmo_'+name for name in ('scale','length','tip_scale','width','opacity','inset_color','shift_color','cube_highlight','cube_shadow'))),
+        ('Gizmo', ('bevel_show_shaping_gizmos',) + tuple('bevel_gizmo_'+name for name in ('scale','length','tip_scale','width','opacity','inset_color','shift_color','cube_highlight','cube_shadow'))),
     )
     for title,names in groups:
         section, contents = body.panel('modestbevel_bevel_appearance_'+title, default_closed=True)

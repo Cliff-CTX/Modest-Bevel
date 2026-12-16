@@ -1,11 +1,11 @@
-MODEST BEVEL 0.4.0 BETA
+MODEST BEVEL 0.4.1 BETA
 =======================
 Interactive polygon, edge and vertex beveling for Blender 5.2.3 or newer.
 
 INSTALL
 -------
 Preferences > Get Extensions > menu > Install from Disk.
-Choose modest_bevel-0.4.0.zip, then enable Modest Bevel.
+Choose modest_bevel-0.4.1.zip, then enable Modest Bevel.
 Settings: Preferences > Add-ons > Modest Bevel.
 The Help button at the bottom opens this offline guide in your text viewer.
 Updating from 0.2.0: install this ZIP manually using Install from Disk.
@@ -56,16 +56,16 @@ Profile & Spacing:
   D                       Profile amount. In Edge/Vertex: native bevel profile.
   F                       Polygon profile bias: move the profile peak.
   S                       Polygon segment spacing: favor base or cap.
-  C                       Polygon center bias: favor the middle or both ends.
+  Z                       Polygon center bias: favor the middle or both ends.
 
 Twist:
   T                       Polygon twist.
 
 Bend:
   V                       Bend angle.
-  Z                       Bend direction. Ctrl-Z remains Undo.
+  C                       Bend direction. Ctrl-Z remains Undo.
   First bend supplies 8 segments when starting at one. You can reduce them.
-  Double-V resets angle and segments to one. Double-Z resets direction.
+  Double-V resets angle and segments to one. Double-C resets direction.
 
 Support Edge:
   RMB drag up/down        Edge Bevel support offset. Horizontal stays segments.
@@ -86,29 +86,30 @@ Tap a shaping key, then move the mouse; LMB or the same key confirms.
 Alternatively hold the key and move; release stops adjustment.
 Double-tap the key to reset its value in the current scope.
 
-GROUPED GIZMOS
-The gizmo changes while a shaping key is held or tap-engaged:
-- D / F: Profile amount and profile bias.
-- S / C / segment drag: Segment spacing, center bias and slice count.
-- V / Z: Bend angle and direction.
-- T: Twist ring.
-Inset/extrusion keep their usual handles; Edge amount/support share a group.
-Only controls supported by the current mode and enabled features are shown.
-The active control is highlighted and the title shows the edit scope.
-Click a sibling handle and drag left/right to switch adjustments. The group
-stays anchored while editing; mouse release or confirmation returns to the
-ordinary gizmo. A short click on a shaping handle tap-engages it; clicking
-empty space confirms. Slice-count handles use click-drag and never apply the
-bevel on a plain click. Rotation rings keep horizontal mouse adjustment.
-Groups share the existing Gizmo size, stem, tip, color and opacity preferences.
-Numeric entry and settings popups hide the gizmo until they close.
+SESSION GIZMOS
+All gizmos hide during held or tap-engaged shaping adjustments.
+After release or confirmation, the used function joins the main inset/extrude
+or amount/support gizmo for the rest of that bevel session:
+- Profile amount: one curve handle (Polygon, Edge and Vertex).
+- Twist: one ring (Polygon).
+- Bend: angle and direction handles together (Polygon).
+Biases, spacing and segment counts have no additional gizmos. New sessions
+start with the ordinary base gizmo. Added controls keep fixed positions.
+Click and drag an added handle horizontally to reuse that adjustment, with the
+same current/selected/all-stage scope, snapping and Undo as its key.
+A short click tap-engages it; click empty space or the matching key to confirm.
+The numeric value bubble remains; extra gizmo labels stay in the freezer.
+The master Gizmo checkbox controls the base and added handles together.
+Appearance > Gizmo > Additional Shaping Gizmos controls only the added handles.
+It defaults off; the original inset/extrude or amount handles remain available.
+Numeric entry and settings popups also hide the handles.
 Profile curvature and spacing need intermediate segment rings.
 The header gives brief hints when current settings prevent a visible effect.
 
 NUMBERS, UNITS AND MATH
 ----------------------
 After an adjustment, start typing with the numpad. Once entry is active,
-either number row works. X / Y chooses Polygon inset / extrusion for entry.
+either number row works. Entry edits the last-used control in the current scope.
 Examples: 25mm, 2cm, 1in, 25/2, (20+5)*2, 20mm+1cm.
 Enter accepts the number and keeps bevel active. Esc restores the prior value.
 Backspace edits the expression. Angles follow Blender's angle units.

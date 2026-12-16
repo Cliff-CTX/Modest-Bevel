@@ -12,7 +12,7 @@ from .bevel_surface import SurfaceLighting, make_preview_shader, face_material, 
 from .bevel_ui import route_interface, update_capture, gesture_context
 from .bevel_subdivision import SubdivisionPreview, ModifierEditVisibility, mesh_batches, ROLE_LAYER, CAP, SPAN, ACTIVE, HIDDEN
 from .bevel_gestures import OperationSections, operation_section
-from .bevel_bindings import translate
+from .bevel_bindings import translate, undo_requested
 from . import bevel_readout, bevel_feedback, bevel_status
 from . import bevel_numbers
 import bmesh
@@ -688,6 +688,9 @@ class MODESTBEVEL_OT_polygon_bevel(PolygonStackHistory, BevelViewport, InsetOpti
             bm.free()
         self.mask_source()
         self.header()
+        # Replacing GPU batches does not dirty Blender's mesh or depsgraph.
+        # Every preview change must explicitly invalidate its viewport.
+        self.region.tag_redraw()
 
     def outline_batch(self, caps):
         points = self.outline_points(caps)
@@ -904,6 +907,7 @@ class MODESTBEVEL_OT_polygon_bevel(PolygonStackHistory, BevelViewport, InsetOpti
             self.subdiv_hint = ''
             self.subdiv_surface = self.source_cage = None
             self.unmask_source()
+        self.region.tag_redraw()
 
     def draw_wire(self):
         if self.fallback_suspended:
@@ -1109,7 +1113,7 @@ class MODESTBEVEL_OT_polygon_bevel(PolygonStackHistory, BevelViewport, InsetOpti
                 event, routed_gizmo = self.gizmo_input(context, event)
                 result = routed_gizmo if routed_gizmo is not None else self.handle(context, event)
                 if not result & {'FINISHED','CANCELLED'}:
-                    self.update_gizmo_group()
+                    self.update_gizmo_group(before_group, event)
                 update_capture(self,event,result)
                 if self.base is not None and not event.type.startswith('TIMER'):
                     if hidden != gizmo_hidden(self) or before_group != gizmo_state(self):
@@ -1806,16 +1810,13 @@ class MODESTBEVEL_OT_polygon_bevel(PolygonStackHistory, BevelViewport, InsetOpti
         if key == 'WINDOW_DEACTIVATE':
             self.pause_interaction(context)
             return {'RUNNING_MODAL'}
-        if key == 'Z' and event.ctrl and not event.alt:
+        if undo_requested(event):
             if press:
                 self.pause_interaction(context)
                 self.step_history(context, event.shift)
             return {'RUNNING_MODAL'}
         if feature_enabled(context,'stage_selection',self) and press and key in {'UP_ARROW','DOWN_ARROW'} and not event.is_repeat:
             self.walk_stages(event)
-            return {'RUNNING_MODAL'}
-        if self.stage_selection.active and press and key in {'X','Y'} and not (event.ctrl or event.alt or event.oskey):
-            bevel_numbers.begin(self, context, 'inset' if key=='X' else 'shift', chain=True)
             return {'RUNNING_MODAL'}
         if self.stage_selection.active and press and key == 'I':
             self.checkpoint()
@@ -1972,9 +1973,6 @@ class MODESTBEVEL_OT_polygon_bevel(PolygonStackHistory, BevelViewport, InsetOpti
                         self.apply_timer = context.window_manager.event_timer_add(delay,window=context.window)
                         return {'RUNNING_MODAL'}
                     return self.finish(context, True)
-            return {'RUNNING_MODAL'}
-        if press and key in {'X', 'Y'} and not (event.ctrl or event.alt or event.oskey):
-            bevel_numbers.begin(self, context, 'inset' if key == 'X' else 'shift')
             return {'RUNNING_MODAL'}
         if key == 'BACK_SPACE' and not (event.ctrl or event.alt or event.shift or event.oskey):
             if press and not event.is_repeat:

@@ -59,7 +59,7 @@ def run():
  assert tool.walking_scope()==(1,2)
  assert tool.span_surface and tool.active_stage_surface
  assert states()==baseline
- key=tool.action_keys['profile']
+ key=tool.physical_actions['profile']
  tap(key)
  event('MOUSEMOVE','NOTHING',x=65)
  tap(key)
@@ -67,7 +67,7 @@ def run():
  assert shaped[1][4][6]>0 and shaped[2][4][6]>0
  assert shaped[0]==baseline[0] and shaped[3]==baseline[3]
  for action,index in (('profile_bias',8),('segment_bias',9),('mirrored_bias',17)):
-  key=tool.action_keys[action]
+  key=tool.physical_actions[action]
   tap(key)
   event('MOUSEMOVE','NOTHING',x=65)
   tap(key)
@@ -95,9 +95,15 @@ def run():
  yield
  popup_class.invoke=original_invoke
  assert not tool.popup_open and poly._sessions
- tap(tool.action_keys['profile_bias']);tap(tool.action_keys['profile_bias'])
+ tap(tool.physical_actions['profile_bias']);tap(tool.physical_actions['profile_bias'])
  assert states()==shaped
- tap('X')
+ handle=tool.handles(ctx)['inset']
+ point=handle[2]
+ event('LEFTMOUSE',x=point.x,y=point.y)
+ end=point+handle[1]*20
+ event('MOUSEMOVE','NOTHING',x=end.x,y=end.y)
+ event('LEFTMOUSE','RELEASE',x=end.x,y=end.y)
+ before_numbers=states()
  event('NUMPAD_2')
  event('TEXTINPUT',ascii='0cm')
  tap('NUMPAD_ENTER')
@@ -105,7 +111,7 @@ def run():
  assert math.isclose(states()[1][0],.2,abs_tol=1e-6)
  assert states()[0][0]==baseline[0][0] and states()[3][0]==baseline[3][0]
  tap('Z',ctrl=True)
- assert states()==shaped
+ assert states()==before_numbers
  tap('RIGHTMOUSE')
  # A second click resets the selected stages and cancels pending Apply.
  tap('RIGHTMOUSE')

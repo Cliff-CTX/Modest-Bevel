@@ -7,7 +7,7 @@ from bpy_extras.view3d_utils import location_3d_to_region_2d, region_2d_to_locat
 from gpu_extras.batch import batch_for_shader
 from . import bevel_readout, bevel_feedback
 from . import bevel_gizmo_groups as groups
-from .bevel_bindings import DEFAULTS
+from .bevel_bindings import CANONICAL as DEFAULTS
 from .bevel_gestures import gizmo_scale, gizmo_hidden
 
 
@@ -61,19 +61,16 @@ class BevelViewport:
         self.gizmo_ignored_releases = set()
         self.gizmo_line_shader = None
         self.gizmo_anchor = self.gizmo_anchor_group = None
+        self.gizmo_added = set()
 
     def clear_gizmo_input(self):
         self.gizmo_mouse_action = None
         getattr(self, 'gizmo_ignored_releases', set()).clear()
         self.gizmo_anchor = self.gizmo_anchor_group = None
 
-    def update_gizmo_group(self):
+    def update_gizmo_group(self, previous=None, event=None):
         current = groups.state(self)
-        if current is None or current.name == 'BEVEL':
-            self.gizmo_anchor = self.gizmo_anchor_group = None
-        elif current.name != self.gizmo_anchor_group:
-            self.gizmo_anchor = self.handle_center.copy()
-            self.gizmo_anchor_group = current.name
+        groups.completed(self, previous, current, event)
 
     def end_gizmo_adjustment(self):
         chain = getattr(self, 'chain_gesture', None)
@@ -139,14 +136,8 @@ class BevelViewport:
         if context.region != self.region:
             return
         prefs = context.preferences.addons[__package__].preferences
-        current = groups.state(self)
-        group = groups.layout(self, context, self.handles(context), gizmo_scale(context)) if current and groups.visible(self, prefs) else None
-        if group and group.state.name != 'BEVEL':
-            groups.draw(self, context, group, gizmo_scale(context))
-            bevel_readout.draw(self, context)
-            bevel_feedback.draw(self, context)
-            return
-        handles = self.handles(context) if group or not gizmo_hidden(self) else {}
+        handles = self.handles(context) if not gizmo_hidden(self) else {}
+        group = groups.layout(self, context, handles, gizmo_scale(context))
         for name,(start,direction,tip) in handles.items():
             scale = gizmo_scale(context)
             side = Vector((-direction.y, direction.x)) * scale
@@ -162,10 +153,6 @@ class BevelViewport:
             tip_scale = prefs.bevel_gizmo_tip_scale / 100
             red = (*prefs.bevel_gizmo_inset_color, prefs.bevel_gizmo_opacity)
             blue = (*prefs.bevel_gizmo_shift_color, prefs.bevel_gizmo_opacity)
-            if group:
-                active = 'shift' if group.state.active == 'support' else group.state.active
-                red = tuple(c+(1-c)*.4 for c in red[:3]) + (red[3],) if active == 'inset' else red[:3]+(red[3]*.65,)
-                blue = tuple(c+(1-c)*.4 for c in blue[:3]) + (blue[3],) if active == 'shift' else blue[:3]+(blue[3]*.65,)
             width = side * (prefs.bevel_gizmo_width / 2)
             polygon((start-width, tip-width, tip+width, start+width), red if name == 'inset' else blue)
             if name == 'inset':

@@ -60,7 +60,7 @@ def run():
     tap('V',x=220)
     assert math.isclose(tool.bend_angle, math.pi/2, abs_tol=1e-6)
     assert tool.segments == 8
-    # Ctrl-Z stays Undo despite Z also being Bend Direction.
+    # Ctrl-Z stays Undo despite Z also being Center Bias.
     tap('Z',ctrl=True)
     assert not tool.bend_angle and tool.segments == 1
     tap('Z',ctrl=True,shift=True)
@@ -106,10 +106,10 @@ def run():
     tap('V'); send('MOUSEMOVE','NOTHING',x=220); tap('V',x=220)
     states = tool.selection_snapshot()['effective']
     assert math.isclose(sum(s[4][26] for s in states), math.pi/2, abs_tol=1e-6)
-    tap('Z'); send('MOUSEMOVE','NOTHING',x=220); tap('Z',x=220)
+    tap('C'); send('MOUSEMOVE','NOTHING',x=220); tap('C',x=220)
     states = tool.selection_snapshot()['effective']
     assert math.isclose(states[0][4][27],math.pi/2,abs_tol=1e-6)
-    tap('Z'); tap('Z')
+    tap('C'); tap('C')
     assert tool.selection_snapshot()['effective'][0][4][27] == 0
     tap('V'); tap('V')
     states = tool.selection_snapshot()['effective']

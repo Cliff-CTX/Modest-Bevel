@@ -12,6 +12,10 @@ Run the focused checks for the behavior being changed. Blender GUI regressions
 use disposable factory sessions. Verify the intended visible Blender instance
 before live edits, preserving unsaved work.
 
+Cached GPU preview builders own redraw invalidation when replacing or clearing
+batches. Do not rely on mouse movement or an unrelated tool action to repaint.
+Visual-update regressions must observe actual draw callbacks, not only model state.
+
 Build or publish distribution ZIPs when Morris requests a release. Every
 published tag must match the extension manifest version. Release assets use
 `modest_bevel-X.Y.Z.zip`, which the updater validates before native installation.

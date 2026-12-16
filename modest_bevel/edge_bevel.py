@@ -10,7 +10,7 @@ from .bevel_gizmo_groups import state as gizmo_state
 from .bevel_adjustment import AdjustmentGesture
 from .bevel_ui import route_interface, update_capture, gesture_context
 from .bevel_gestures import OperationSections, operation_section
-from .bevel_bindings import translate
+from .bevel_bindings import translate, undo_requested
 from . import bevel_readout, bevel_feedback, bevel_status
 from . import bevel_numbers
 from .bevel_gestures import read_shortcuts, snap_state, stroke_axis, segment_steps, snapped, bound_command, feature_enabled, property_enabled, gizmo_hidden
@@ -717,7 +717,7 @@ class LiveBevel(BevelViewport):
                 event, routed_gizmo = self.gizmo_input(context, event)
                 result = routed_gizmo if routed_gizmo is not None else self.handle(context, event)
                 if not result & {'FINISHED','CANCELLED'}:
-                    self.update_gizmo_group()
+                    self.update_gizmo_group(before_group, event)
                 update_capture(self,event,result)
                 if self.sources and not event.type.startswith('TIMER'):
                     if hidden != gizmo_hidden(self) or before_group != gizmo_state(self):
@@ -825,7 +825,7 @@ class LiveBevel(BevelViewport):
                 self.update_header()
                 return {'RUNNING_MODAL'}
             self.adjustment.forget_tap()
-        if press and key == 'Z' and event.ctrl:
+        if press and undo_requested(event):
             self.checkpoint()
             self.drag = None
             self.cursor = min(len(self.history)-1, max(0, self.cursor + (1 if event.shift else -1)))

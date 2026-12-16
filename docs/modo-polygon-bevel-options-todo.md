@@ -63,7 +63,7 @@ These are candidates for future work. The native inset controls above already sh
 
 ### Bend beta — implemented 2026-12-09
 
-- [x] Bend Angle (V) and Bend Direction (Z), tap/hold, numbers, snapping and reset.
+- [x] Bend Angle (V) and Bend Direction (C), tap/hold, numbers, snapping and reset.
 - [x] Ordinary stage, selected run as one circular arc, and Space for All Stages.
 - [x] Preserve centerline length; downstream stages follow the turned cap.
 - [x] First nonzero bend raises one-segment stages to 8; double-V resets angle and segments to 1.

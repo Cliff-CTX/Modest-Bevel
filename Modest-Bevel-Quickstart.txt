@@ -5,9 +5,11 @@ SHAPING KEYS
 - Tap a key, then move the mouse. LMB or the same key confirms.
 - Alternatively, hold the key and move; release to stop.
 - Double-tap resets that property.
-- Related gizmo handles appear together; the active control is highlighted.
-  Click a sibling handle and drag left/right to switch adjustments.
-  Click empty space to confirm and return to the ordinary bevel gizmo.
+- Gizmos hide during shaping adjustments. After confirmation, Profile, Twist
+  and Bend handles join the main gizmo for the rest of the session.
+  Click and drag them to adjust again. Biases have no additional gizmos.
+- Appearance > Gizmo > Additional Shaping Gizmos toggles those additions;
+  the original inset/extrude handles remain when it is off.
 
 START BEVELING
 - Select faces, edges or vertices in Edit Mode, then press B.
@@ -31,9 +33,9 @@ Enable these sections in Preferences > Add-ons > Modest Bevel first.
 - D - Profile: bow the walls inward or outward; native profile in Edge/Vertex.
 - F - Profile Bias: move the profile's peak toward either end.
 - S - Segment Spacing: gather slices toward the base or cap.
-- C - Center Bias: gather slices toward the middle or both ends.
+- Z - Center Bias: gather slices toward the middle or both ends.
 - T - Twist: rotate along the extrusion.
-- V / Z - Bend: adjust angle / direction.
+- V / C - Bend: adjust angle / direction.
 - RMB drag up/down - Support Edge: adjust support beside an edge bevel.
 Curved profiles and spacing need extra segments.
 
@@ -50,7 +52,8 @@ until Blender closes.
 
 PRECISION AND PREFERENCES
 - Ctrl while adjusting: snap to increments.
-- Numpad after adjusting: enter values, units or math, such as 20mm or 25/2.
+- Numpad after adjusting: enter values, units or math for the last-used control,
+  such as 20mm or 25/2.
 - Enter / Esc while typing: accept / restore the previous value.
 - F9: live settings, or use your Adjust Last Operation shortcut.
 - Feature sections contain their shortcuts. Core Bevel holds global

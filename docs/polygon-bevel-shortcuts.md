@@ -23,15 +23,15 @@ Preferences use **global feature sections**, replacing control levels. Check/unc
 | Hold T + move left/right | Twist |
 | Hold F + move left/right | Profile bias |
 | Hold S + move left/right | Space rings toward the base or cap (−2 to +2) |
-| Hold C + move left/right | Center Bias, toward both ends or the middle (−2 to +2) |
+| Hold Z + move left/right | Center Bias, toward both ends or the middle (−2 to +2) |
 | Tap/hold V | Bend Angle; a selected run bends as one arc |
-| Tap/hold Z | Bend Direction; Ctrl-Z stays Undo |
+| Tap/hold C | Bend Direction; Ctrl-Z stays Undo |
 | Double-tap D / T / F / S / C | Reset that property |
 | ↑ / ↓ | Walk through bevel stages, selecting one at a time |
 | Shift-↑ / Shift-↓ | Extend or shrink a contiguous stage selection |
 | Ctrl-Z / Ctrl-Shift-Z | Undo / redo while beveling |
 | § | Numeric settings, using your Adjust Last Operation shortcut |
-| X / Y, then type | Enter inset / extrusion numerically |
+| Numpad after an adjustment | Enter a value for the last-used control |
 | Numpad digit, decimal or minus after adjusting | Type an exact value or arithmetic into the value bubble |
 | Enter during numeric entry | Accept the value and keep beveling |
 | Esc during numeric entry | Restore the value from before typing and keep beveling |
@@ -106,11 +106,11 @@ with the handles. MMB interrupts an adjustment and hands navigation to Blender.
 
 In a selected span, cyan rings mark the selected stages. The active stage has yellow outlines. Plain arrows move the active stage and select it alone. Shift-arrows keep a fixed anchor, shrinking or extending the selection as you walk. Down Arrow to the newest stage with no Shift restores the ordinary look. Later stages remain in place while you edit earlier ones.
 
-Bend uses **V** for Angle and **Z** for Direction. Selected stages form one arc,
+Bend uses **V** for Angle and **C** for Direction. Selected stages form one arc,
 with the turn distributed by extrusion length; Space extends the scope to all
 stages. The first nonzero bend raises one-segment stages to 8. RMB can reduce
 that afterward. Double-V resets angle and segments to 1 throughout the scope;
-double-Z resets direction. A fresh stage continues from the bent cap with zero
+double-C resets direction. A fresh stage continues from the bent cap with zero
 additional bend, while Repeat copies the bend. Span Cage is frozen; see
 `freezer/span-cage/` for the archived implementation.
 
@@ -171,20 +171,15 @@ Bindings are read when starting the next bevel.
   popups and All Stages holds. Plain wheel navigation stays available.
 
 
-## Grouped adjustment gizmos
+## Session gizmos
 
-- Profile amount / bias share a group (D/F).
-- Segment spacing / center bias / slice count share Spacing (S/C/RMB drag).
-- Bend angle / direction share Bend (V/Z).
-- Twist has its own ring (T).
-- Inset / extrusion and Edge amount / support keep their familiar paired handles.
-
-Groups appear on press and remain during a tap-engaged adjustment. The active
-control is highlighted. Click a related handle and drag horizontally to switch;
-a short click on a shape handle tap-engages it. Clicking empty space confirms.
-Count handles are click-drag controls; a plain click never applies the bevel.
-Group titles show Current Stage, Selected Stages or All Stages. Stage Selection
-and Stack History remain scope/history indicators. Color/size/opacity use the
-existing Gizmo preferences, and the master checkbox hides both ordinary and
-grouped handles. Only supported, enabled controls are shown. Physical remaps,
-reset, snapping, internal Undo and cross-editor drag capture remain shared.
+While a shaping key is held or tap-engaged, all gizmos hide. Finishing Profile,
+Twist or Bend adds its controls to the main inset/extrude or amount/support
+handles for the rest of the session. Bend adds angle and direction together.
+Profile has one amount handle; biases, spacing and segment counts add none.
+Added controls occupy fixed slots, share the current selection scope and use
+existing horizontal-drag adapters, snapping and Undo. New sessions start with
+only the base gizmo. Extra text labels remain frozen in `docs/freezer/gizmo-labels/`.
+The master Gizmo checkbox and numeric/popup visibility rules apply to all handles.
+Appearance > Gizmo > Additional Shaping Gizmos (off by default) hides only the
+added controls, preserving the original base handles and session additions.

@@ -64,7 +64,7 @@ adjusting. Double-tap the same key to reset its property.
 | T | Twist | Rotate the cap, distributing the rotation through the wall rings. |
 | F | Profile Bias | Move the profile peak toward the base or cap. Range -1 to +1. |
 | S | Segment Spacing | Gather intermediate rings toward the base or cap. Range -2 to +2. |
-| C | Center Bias | Symmetrically gather intermediate rings toward the middle or both ends. Range -2 to +2. |
+| Z | Center Bias | Symmetrically gather intermediate rings toward the middle or both ends. Range -2 to +2. |
 
 Segment Spacing and Center Bias can combine. Existing segment rings sample the
 shape. Increasing their count refines that sampling.
@@ -90,7 +90,7 @@ previous shaping. Undo restores a reset as one edit.
 
 ### Bend across a selected run
 
-V adjusts Bend Angle; Z adjusts Bend Direction. The total turn is distributed
+V adjusts Bend Angle; C adjusts Bend Direction. The total turn is distributed
 by extrusion length to make one continuous arc. Later stages follow the turned
 cap. Both controls support tap/hold, numbers, snapping and double-tap reset.
 First bend raises one-segment stages to 8; double-V resets angle and segments
@@ -126,7 +126,7 @@ Edge Rail, Interpolate Face Data and a wall material slot.
 Native inset interpolation supplies face-corner data. A pure extrusion can
 produce zero-area wall UVs, so automatic strip UVs remain a future investigation.
 
-X/Y enable typed inset/extrusion values. The user's Adjust Last Operation
+Numpad entry edits the last-used control. The user's Adjust Last Operation
 shortcut opens a live settings popup with numeric fields. Morris uses §.
 Dismissing that popup retains its changes.
 
@@ -359,27 +359,21 @@ first nonzero bend supplies eight segments when starting at one; later manual
 segment reductions remain possible; angle reset restores one segment.
 
 
-## Grouped gizmos (2026-12-09)
+## Session gizmos (2026-12-16)
 
-Implemented the workshop grouping: Profile amount+bias, Spacing+Center Bias+
-Segments, Bend Angle+Direction, Twist, and the existing Bevel pair. Related
-keys reveal the same screen-space group and highlight the active action.
-Native Edge/Vertex show only their supported Profile/Segments controls; Edge
-support rejoins the amount/support pair on vertical RMB drag.
+Replaced the adjustment-time gizmos with persistent additions to the base gizmo.
+All handles hide during held/latched shaping adjustments. On completion, Profile
+amount, Twist or the paired Bend angle/direction handles become available for the
+rest of that bevel session. Biases, spacing and segment counts have no additions.
+The old adjustment-time layout and tests are archived in `docs/freezer/gizmo-labels/`.
 
-A click on a sibling routes through the existing canonical action and gesture
-adapter. The mouse release maps to that action's release; the old held key's
-release is ignored once so it cannot interrupt the replacement adjustment.
-Count controls never interpret a plain click as RMB Apply. Selected-stage and
-All Stages scope are retained and checkpoints use the existing adjustment Undo.
-Rings remain horizontal-drag controls. A group anchor stays fixed in local
-space through adjustments and same-group switches, while camera projection
-and object transforms still update it. Controls use the same paths/markers for
-drawing and picking, with native polyline AA and shared gizmo appearance.
+Drawing and picking share a screen-space layout with fixed slots, native line AA
+and existing appearance settings. Mouse interaction uses the same canonical
+shaping adapters, selection scope, snapping and Undo as key gestures. Ordinary
+inset/extrude or amount/support handles remain present when idle. New sessions
+start with only those base handles. Additional labels remain in the freezer;
+the numeric value bubble remains the adjustment feedback.
 
-Drawing never copies/evaluates the mesh. Stage/history indicators stay in their
-existing roles. Numeric input, popups and the master gizmo checkbox control
-visibility. Cleanup, UI handoff and focus loss release mouse-action bridging.
-Disposable GUI checks cover actual draw callbacks, every group, picking,
-latched/held lifetime, sibling switches, Undo/Redo, selected/all-stage scope,
-count click/drag, remapping, native Edge/Vertex and cross-editor mouse release.
+Disposable GUI checks cover actual draw callbacks, held/latched visibility,
+completion-time enrollment, combined layout, picking, mouse reuse, Undo,
+selected-stage scope, remapping, and Edge/Vertex Profile controls.
