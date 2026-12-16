@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Contiguous stage selection with a fixed anchor and a movable active stage."""
 
 

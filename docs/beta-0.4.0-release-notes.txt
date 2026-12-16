@@ -1,0 +1,24 @@
+MODEST BEVEL 0.4.0 BETA
+
+Blender 5.2.3 or newer. Licensed GPL-3.0-or-later.
+
+Since the published 0.2.0 release:
+- Polygon, edge and vertex bevel share configurable tap/hold shaping controls.
+- Optional feature sections let new users build up from the core bevel tools.
+- Polygon Bend, Twist, profiles and biases, stage selection and Stack History.
+- Improved outlines, shading, overlap cleanup, gizmos and optional feedback panel.
+- Modifier Preview: Subdivision, Mirror, Solidify, Array, normal modifiers,
+  Simple Deform, Lattice, Armature, Shrinkwrap and verified shading-only nodes.
+- Unsupported stacks/dependencies and excessive preview density fall back cleanly.
+- Parented source/reference transforms preserve affine shear in native previews.
+- Saving while paused over another editor keeps modifier settings intact.
+- Held drags continue across neighboring editors; snapping persists on release.
+- Bundled quickstart and reference manual, available through the Help button.
+
+Public GitHub releases no longer require a token for the built-in updater.
+Updating from 0.2.0: use Install from Disk once; the older updater rejects the
+bundled manual. Later versions can use the built-in updater.
+
+Controls and gizmos edit the source cage. Modified results are shaded previews;
+generated modifier geometry is not a separate selection domain. See the manual
+for per-modifier limitations. Optional shaping features start unchecked.

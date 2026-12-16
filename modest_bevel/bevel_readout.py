@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Small POST_PIXEL value label shared by the three bevels."""
 from math import degrees
 
@@ -8,6 +9,34 @@ from gpu_extras.batch import batch_for_shader
 from . import bevel_numbers
 
 
+def scope_label(tool):
+    polygon = getattr(tool, 'supports_polygon_directions', False)
+    if getattr(tool, 'chain_started', None) is not None:
+        return 'All stages'
+    if polygon and tool.stage_selection.active:
+        first, last = tool.stage_selection.bounds(len(tool.previous_stages)+1)
+        return f'Stages {first+1}-{last+1}'
+    return 'Current stage' if polygon else 'Selected ' + tool.selection_name
+
+
+def viewport_bounds(context):
+    """Drawable bounds excluding visible sidebars, headers and shelves."""
+    region = context.region
+    left, right, bottom, top = 0, region.width, 0, region.height
+    for panel in context.area.regions:
+        if panel.type in {'TOOLS', 'UI'} and panel.width > 1:
+            if panel.alignment == 'LEFT':
+                left = max(left, panel.x + panel.width - region.x)
+            elif panel.alignment == 'RIGHT':
+                right = min(right, panel.x - region.x)
+        elif panel.type in {'HEADER', 'TOOL_HEADER', 'ASSET_SHELF', 'ASSET_SHELF_HEADER'} and panel.height > 1:
+            if panel.alignment == 'TOP':
+                top = min(top, panel.y - region.y)
+            elif panel.alignment == 'BOTTOM':
+                bottom = max(bottom, panel.y + panel.height - region.y)
+    return left, right, bottom, top
+
+
 def update(tool, context, event):
     previous = getattr(tool, 'cursor_readout', None)
     prefs = context.preferences.addons[__package__].preferences
@@ -15,9 +44,13 @@ def update(tool, context, event):
     typing = getattr(tool, 'numeric_entry', None)
     if typing:
         # Keep the typing bubble anchored even when the pointer crosses another region.
-        current = previous or (typing['prop'], event.mouse_x-tool.region.x, event.mouse_y-tool.region.y)
+        current = (previous if previous and previous[0] != 'STACK_HISTORY' else
+                   (typing['prop'], event.mouse_x-tool.region.x, event.mouse_y-tool.region.y))
     elif prefs.bevel_cursor_value and not tool.popup_open and event.type != 'WINDOW_DEACTIVATE':
         prop = tool.readout_property()
+        if getattr(tool,'stack_readout','') and (getattr(tool,'stack_current',None) is not None
+                or event.type in {'WHEELUPMOUSE','WHEELDOWNMOUSE'}):
+            prop = 'STACK_HISTORY'
         if prop:
             current = (prop, event.mouse_x - tool.region.x, event.mouse_y - tool.region.y)
     if current != previous:
@@ -26,6 +59,8 @@ def update(tool, context, event):
 
 
 def label(tool, context, prop):
+    if prop == 'STACK_HISTORY':
+        return tool.stack_readout
     if getattr(tool, 'numeric_entry', None):
         return bevel_numbers.label(tool)
     field = tool.properties.bl_rna.properties[prop]
@@ -63,20 +98,7 @@ def draw(tool, context):
     tw, _ = blf.dimensions(0, text)
     _, th = blf.dimensions(0, 'Hg')
     width, height = tw + 2*prefs.bevel_readout_padding_x * scale, th + 2*prefs.bevel_readout_padding_y * scale
-    region = context.region
-    left, right = 0, region.width
-    bottom, top = 0, region.height
-    for panel in context.area.regions:
-        if panel.type in {'TOOLS', 'UI'} and panel.width > 1:
-            if panel.alignment == 'LEFT':
-                left = max(left, panel.x + panel.width - region.x)
-            elif panel.alignment == 'RIGHT':
-                right = min(right, panel.x - region.x)
-        elif panel.type in {'HEADER', 'TOOL_HEADER', 'ASSET_SHELF', 'ASSET_SHELF_HEADER'} and panel.height > 1:
-            if panel.alignment == 'TOP':
-                top = min(top, panel.y - region.y)
-            elif panel.alignment == 'BOTTOM':
-                bottom = max(bottom, panel.y + panel.height - region.y)
+    left, right, bottom, top = viewport_bounds(context)
     pad = prefs.bevel_readout_margin * scale
     x = round(max(left + pad, min(mx + prefs.bevel_readout_offset_x*scale, right - width - pad)))
     y = round(max(bottom + pad, min(my + prefs.bevel_readout_offset_y*scale, top - height - pad)))

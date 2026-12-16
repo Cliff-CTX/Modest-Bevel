@@ -61,11 +61,41 @@ These are candidates for future work. The native inset controls above already sh
 
 ## Other reference controls
 
-### Future workshop — bend along the bevel
+### Bend beta — implemented 2026-12-09
 
-- [ ] Explore bending the extrusion path through its existing segment rings, with the cap following the curved path. Reference supplied by Morris on 2026-11-15, [Twist Bevel Polygon Tool GIF](../../../TwistBevelPolygonTool.gif). The reference UI exposes Bend and Bend Direction alongside rotation, profile and segments. Exact deformation behavior needs investigation before implementation.
-- [ ] Workshop separate bend angle and bend direction controls, interaction with twist and profile, and how subsequent stages follow the bent cap. Consider the ordinary stage, selected span and All Stages workflows.
-- [ ] Compare suitable native Blender deformation operations with positioning the existing rings. Check neutral bend, negative angles, low segment counts, grouped and individual faces, UVs, repeat, resets and Undo. Choose shortcuts during the workshop.
+- [x] Bend Angle (V) and Bend Direction (Z), tap/hold, numbers, snapping and reset.
+- [x] Ordinary stage, selected run as one circular arc, and Space for All Stages.
+- [x] Preserve centerline length; downstream stages follow the turned cap.
+- [x] First nonzero bend raises one-segment stages to 8; double-V resets angle and segments to 1.
+- [x] Native inset/extrude topology and UV interpolation, followed by custom ring positioning.
+- [x] Grouped/individual faces, signed bends, reverse extrusions, profile/twist/spacing, Undo/Redo and Preview/Apply checked.
+- [ ] Continue hands-on testing and refine the feel and mixed-direction/irregular geometry cases.
+
+### Span Cage — freezer
+
+- [ ] Revisit its design only after a new workshop. Implementation and old tests
+  live in `freezer/span-cage/`; the active V shortcut belongs to Bend Angle.
+
+### Restore Stack — parked for a deeper workshop
+
+Idea recorded 2026-12-09; no implementation decision yet. Select an applied
+stack's cap or walls, recognize the stack, recover its original source patch,
+and reopen it as an editable live bevel. Esc would restore the applied mesh as
+it was before Restore; applying would replace it with the edited result.
+
+- [ ] Explore matching the current selection against known stack recipes.
+  A recipe alone does not reliably recover the original source geometry.
+- [ ] Consider an optional restoration record saved when Modest applies a
+  stack: recipe, original mesh patch and enough result identity to validate
+  that restoration is still safe. This is a candidate approach, not agreed scope.
+- [ ] Define how cap/wall selections identify a stack, including ambiguous,
+  partial, overlapping or nested stacks and geometry edited since application.
+- [ ] Preserve unrelated edits, UVs, materials, seams, selection and other mesh
+  data; define cancellation, native Undo/Redo and interaction with modifiers.
+- [ ] Decide storage cost, persistence in blend files, record invalidation and
+  whether restoration survives the recipe leaving the six-entry session history.
+- [ ] Treat recognition without saved restoration data as a separate research
+  question. Workshop the design before implementing or assigning a shortcut.
 
 ### Tentative workshop — W/E/R transforms while beveling
 
@@ -107,3 +137,50 @@ Fresh-stage behavior agreed after testing: Shift-click resets Profile Amount and
 | Reverse Direction / Reverse Inset / Keep Aspect | Profile controls. Revisit with profile support; Keep Aspect derives inset from the profile proportions. Modo also supports adaptive segments at zero with a 1D profile. |
 
 Descriptions in this last table follow [Foundry's tool reference](https://learn.foundry.com/modo/content/help/pages/modeling/vert_edge_poly_comp_tools/polygon_bevel.html) and the installed Modo 17.1 tool help. The comparison tasks are open.
+
+## Modifier preview compatibility — 2026-12-09
+
+- [x] Consistent base-mesh fallback for unsupported Edit Mode modifier stacks,
+  with contextual notice and restoration at Apply/Cancel, UI and save boundaries.
+- [x] Native Mirror preview: modifier order, axes, merge/bisect, UVs, vertex groups,
+  separate mirror-object transforms, role propagation, density guard and
+  preview/apply agreement. Source modifiers stay untouched for supported stacks.
+- [ ] Workshop Mirror Clipping as an explicit constraint on bevel shaping.
+  Native Mirror evaluation does not supply Edit Mode transform constraints to
+  our inset/extrude/twist/bend calculations. Generated faces remain previews of
+  the editable source, not a second selection domain.
+
+## Modifier preview expansion — 2026-12-09
+
+- [x] Combined Mirror/Subdivision/Smooth by Angle: all six orders, reordering,
+  visibility toggles and native Apply parity (geometry, normals, UVs and weights).
+- [x] Native Solidify: Simple/Complex, open boundaries/rims, thickness groups,
+  material offsets, supported mixed stacks and Apply parity.
+- [x] Fixed-count native Array: relative/constant/object offsets, merge flags,
+  reference transforms, mixed stacks and density budget. Fit Length, Fit Curve
+  and cap objects keep the fallback.
+- [x] Array Fit Length, Poly/Bezier Fit Curve and evaluated cap meshes: current
+  input geometry budget checks, transform/data snapshots, cap UVs/materials/groups,
+  dependency replacement, source/self guards and cleanup. Native fitting is kept.
+- [ ] Extend curve fitting beyond unmodified Poly/Bezier paths (NURBS, modified or
+  animated curve data), and investigate cap node/simulation/cyclic dependencies.
+- [x] Weighted Normal / Normal Edit: native custom-normal parity, vertex groups,
+  face influence/sharp edges, radial/directional/parallel modes, transform-only
+  target proxies and UI/save cleanup. Tested standalone and in mixed stacks.
+- [x] Simple Deform: native twist/bend/taper/stretch preview with axes, limits,
+  locks, weighted/inverted groups and transformed origin proxies. Preview/Apply
+  parity and Undo checked; gizmos/outlines continue to edit the source cage.
+- [x] Lattice preview: interpolation, mesh/cage groups, strength/inversion,
+  affine cage transforms, animated shape-key snapshots, target replacement,
+  Undo/Cancel/Apply and owned-data cleanup. Modified cages keep the fallback.
+- [x] Armature preview: frozen evaluated poses, animated/constrained/IK bones,
+  native weights/envelopes, Preserve Volume, multiple Armature blending, target
+  replacement and cleanup. Segmented Bendy Bones retain the fallback.
+- [ ] Investigate segmented Bendy Bone snapshots and richer rig dependencies.
+- [x] Shrinkwrap preview: all four native wrap methods, snap modes, weights,
+  offsets, projection/culling/auxiliary target, evaluated target meshes and
+  target replacement. Own target/projection budget and source-dependency guards;
+  Undo/Cancel/Apply, save/UI cleanup and native parity checked.
+  Evaluated-surface placement of gizmos remains a separate workshop.
+- [ ] Boolean/general Geometry Nodes: evaluate generated topology and reliable
+  stage identification before enabling native preview. Keep the clean fallback.

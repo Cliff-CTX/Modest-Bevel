@@ -1,9 +1,19 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Signed polygon inset with a shaded viewport preview."""
-from .bevel_gestures import read_shortcuts, snap_state, stroke_axis, segment_steps, snapped, launch_pressed, bound_command, control_level, draw_level, gizmo_hidden
-from .span_cage import smooth_span
+from .bevel_gestures import read_shortcuts, snap_state, stroke_axis, segment_steps, snapped, launch_pressed, bound_command, feature_enabled, property_enabled, gizmo_hidden
+from .bevel_bend import frames as bend_frames, bend as bend_rings, activation_segments
+from .bevel_options import StageOptions, Option
 from .bevel_adjustment import AdjustmentGesture
 from .bevel_stage_selection import StageSelection
-from . import bevel_readout
+from .bevel_replay import ReplayPrefix
+from .bevel_stack_history import PolygonStackHistory, shelf
+from .bevel_lines import bind_lines, line_depth, edit_wire_color
+from .bevel_surface import SurfaceLighting, make_preview_shader, face_material, DEPTH_OFFSET_GLSL
+from .bevel_ui import route_interface, update_capture, gesture_context
+from .bevel_subdivision import SubdivisionPreview, ModifierEditVisibility, mesh_batches, ROLE_LAYER, CAP, SPAN, ACTIVE, HIDDEN
+from .bevel_gestures import OperationSections, operation_section
+from .bevel_bindings import translate
+from . import bevel_readout, bevel_feedback, bevel_status
 from . import bevel_numbers
 import bmesh
 import bpy
@@ -13,11 +23,13 @@ from time import monotonic
 from mathutils import Quaternion, Vector
 from bpy.props import BoolProperty, EnumProperty, FloatProperty, IntProperty, StringProperty
 from .bevel_viewport import BevelViewport
+from .bevel_gizmo_groups import state as gizmo_state
 from gpu_extras.batch import batch_for_shader
 from bpy.app.handlers import persistent
 
 
 _sessions = {}
+PREVIEW_ORDER_LAYER = '.modestbevel_preview_order'
 CAGE_ACTIONS = {'profile':'cage_smooth','segment_bias':'cage_spacing',
                 'mirrored_bias':'cage_center','profile_bias':'cage_bias','twist':'cage_twist'}
 # Stable history tokens also read by older versions of Polygon Bevel.
@@ -35,13 +47,23 @@ def stop_previews(_=None):
 @persistent
 def before_save(_):
     for session in _sessions.values():
+        session.subdivision.clear()
+        session.suspend_fallback()
         session.unmask_source()
 
 
 @persistent
 def after_save(_):
     for session in _sessions.values():
-        if session.surface or session.previous_stages:
+        if getattr(session, 'interface_paused', False):
+            # Keep the existing cached display/mesh guard, without evaluating
+            # changed modifiers or recreating scratch IDs over another editor.
+            if not session.fallback_suspended and (session.surface or session.previous_stages):
+                session.mask_source()
+            continue
+        if session.subdiv_surface is not None or session.fallback_preview:
+            session.refresh_shape()
+        elif session.surface or session.previous_stages:
             session.mask_source()
 
 
@@ -112,62 +134,40 @@ class StageCheckpoint(tuple):
         return value
 
 
-def make_preview_shader():
-    interface = gpu.types.GPUStageInterfaceInfo('modestbevel_bevel_surface')
-    interface.smooth('VEC3', 'viewNormal')
-    interface.smooth('FLOAT', 'studioShade')
+def draw_preview_surfaces(shader, batches, clean_overlap, strength=1., style=(1.,1.,1.,0.)):
+    """Keep real depth for edges; clean only the color of near-coincident faces."""
+    # The tiny fractional part of style.a offsets color only; lighting uses a UBOption.
+    shader.uniform_float('surfaceStyle', style)
+    gpu.state.depth_test_set('LESS_EQUAL')
+    gpu.state.depth_mask_set(True)
+    for batch in batches:
+        batch.draw(shader)
+    if clean_overlap:
+        gpu.state.depth_mask_set(False)
+        shader.uniform_float('surfaceStyle', (*style[:3],style[3]+8e-6*strength))
+        try:
+            for batch in batches:
+                batch.draw(shader)
+        finally:
+            shader.uniform_float('surfaceStyle', style)
+
+
+def make_selection_shader():
     info = gpu.types.GPUShaderCreateInfo()
     info.push_constant('MAT4', 'projectionView')
-    info.push_constant('MAT3', 'viewRotation')
-    info.push_constant('VEC4', 'surfaceStyle')
-    info.sampler(0, 'FLOAT_2D', 'matcap')
+    info.push_constant('VEC4', 'color')
+    info.push_constant('FLOAT', 'depthBias')
+    info.push_constant('VEC4', 'depthParameters')
     info.vertex_in(0, 'VEC3', 'pos')
-    info.vertex_in(1, 'VEC3', 'normal')
-    info.vertex_out(interface)
     info.fragment_out(0, 'VEC4', 'outColor')
-    info.vertex_source('''
+    info.vertex_source(DEPTH_OFFSET_GLSL + '''
         void main() {
             gl_Position = projectionView * vec4(pos, 1.0);
-            viewNormal = viewRotation * normal;
-            studioShade = .21 + .46 * max(0.0, dot(normal, normalize(vec3(.35,-.55,.76))));
+            gl_Position.z -= preview_depth_offset(gl_Position,depthBias,depthParameters);
         }
     ''')
-    info.fragment_source('''
-        void main() {
-            vec2 uv = normalize(viewNormal).xy;
-            vec3 rgb = vec3(studioShade);
-            if (surfaceStyle.a > .5) {
-                rgb = max(texture(matcap, uv * .495 + .5).rgb, vec3(0.0));
-                rgb = mix(rgb * 12.92, 1.055 * pow(rgb, vec3(1.0/2.4)) - .055,
-                          greaterThan(rgb, vec3(.0031308)));
-            }
-            outColor = vec4(rgb * surfaceStyle.rgb, 1.0);
-        }
-    ''')
+    info.fragment_source('void main() { outColor = color; }')
     return gpu.shader.create_from_info(info)
-
-
-def matcap_texture(path, specular):
-    import OpenImageIO as oiio
-    import numpy as np
-    image = oiio.ImageInput.open(path)
-    if not image:
-        raise ValueError('Cannot read MatCap')
-    try:
-        spec = image.spec()
-        channels = list(spec.channelnames)
-        pixels = image.read_image(format=oiio.FLOAT)
-        diffuse = ['diffuse.' + c for c in 'RGB']
-        names = diffuse if all(c in channels for c in diffuse) else list('RGB')
-        rgba = np.ones((spec.height, spec.width, 4), dtype=np.float32)
-        rgba[:, :, :3] = pixels[::-1, :, [channels.index(c) for c in names]]
-        highlights = ['specular.' + c for c in 'RGB']
-        if specular and all(c in channels for c in highlights):
-            rgba[:, :, :3] += pixels[::-1, :, [channels.index(c) for c in highlights]]
-        data = gpu.types.Buffer('FLOAT', rgba.size, rgba.ravel())
-        return gpu.types.GPUTexture((spec.width, spec.height), format='RGBA16F', data=data)
-    finally:
-        image.close()
 
 
 class InsetOptions:
@@ -198,32 +198,34 @@ class InsetOptions:
     mirrored_bias: FloatProperty(name='Center Bias', min=-2, max=2,
         description='Gather rings toward the middle (positive) or both ends (negative)')
     span_segment_bias: FloatProperty(name='Segment Spacing', min=-2, max=2)
-    profile_mode: EnumProperty(name='Profile Mode', items=[
-        ('STAGE','Per Stage','Shape each stage independently'),
-        ('CAGE','Span Cage','Use the stage boundaries as one continuous profile')], default='STAGE')
-    cage_smooth: FloatProperty(name='Cage Smoothing', min=0, max=1, default=1)
-    cage_spacing: FloatProperty(name='Segment Spacing', min=-2, max=2)
-    cage_center: FloatProperty(name='Center Bias', min=-2, max=2)
-    cage_bias: FloatProperty(name='Smoothing Bias', min=-1, max=1)
-    cage_segments: IntProperty(name='Segments per Stage', min=1, max=MAX_SEGMENTS, default=1)
-    cage_twist: FloatProperty(name='Span Twist', subtype='ANGLE', description='Total rotation from the span base to its cap')
+    profile_mode: EnumProperty(name='Archived Profile Mode', items=[('STAGE','Per Stage','')], default='STAGE', options={'HIDDEN'})
+    cage_smooth: FloatProperty(name='Cage Smoothing', min=0, max=1, default=1, options={'HIDDEN'})
+    cage_spacing: FloatProperty(name='Segment Spacing', min=-2, max=2, options={'HIDDEN'})
+    cage_center: FloatProperty(name='Center Bias', min=-2, max=2, options={'HIDDEN'})
+    cage_bias: FloatProperty(name='Smoothing Bias', min=-1, max=1, options={'HIDDEN'})
+    cage_segments: IntProperty(name='Segments per Stage', min=1, max=MAX_SEGMENTS, default=1, options={'HIDDEN'})
+    cage_twist: FloatProperty(name='Span Twist', subtype='ANGLE', description='Total rotation from the span base to its cap', options={'HIDDEN'})
+    bend_angle: FloatProperty(name='Bend Angle', subtype='ANGLE', default=0,
+        description='Total turn along the extrusion path; keeps the path length')
+    bend_direction: FloatProperty(name='Bend Direction', subtype='ANGLE', default=0,
+        description='Direction around the starting cap normal, independent of the view')
 
     def inset_options(self):
-        return tuple(getattr(self, name) for name in InsetOptions.__annotations__)
+        return StageOptions(*(getattr(self, name) for name in StageOptions._fields))
 
     def has_shape(self):
         return bool(self.inset or self.shift or self.twist or (self.segments > 1 and self.profile))
 
     def set_options(self, values):
-        if len(values) == 19:  # Active stage history recorded before Span Cage.
-            values = (*values, 'STAGE', 1., 0., 0., 0., 1)
-        if len(values) == 25:
-            values = (*values, 0.)
-        for name, value in zip(InsetOptions.__annotations__, values):
+        for name, value in zip(StageOptions._fields, StageOptions.read(values)):
             setattr(self, name, value)
 
     def in_cage(self):
-        return bool(self.join_bands and self.profile_mode == 'CAGE')
+        return False
+
+
+# RNA fields and tuple storage must use the same schema.
+assert tuple(InsetOptions.__annotations__) == StageOptions._fields
 
 
 def shape_rings(caps, rail_edges, segments, profile, twist, profile_bias=0, segment_bias=0, uv_layers=(), mirrored_bias=0):
@@ -302,11 +304,14 @@ def shape_rings(caps, rail_edges, segments, profile, twist, profile_bias=0, segm
 
 
 def bevel(bm, caps, inset, shift, individual, segments=1, options=(True, False, True, False, True, -1, 0, 0), cage_status=None):
+    options = StageOptions.read(options)
+    bend_angle, bend_direction = options.bend_angle, options.bend_direction
+    bend_groups = bend_frames(caps, individual) if bend_angle else ()
     even, relative, boundary, rail, interpolate, material, profile, twist = options[:8]
     if not (inset or shift or twist or (segments > 1 and profile)):
         return []
-    profile_bias, segment_bias = options[8:10] or (0, 0)
-    mirrored_bias = options[17] if len(options)>17 else 0
+    profile_bias, segment_bias = options.profile_bias, options.segment_bias
+    mirrored_bias = options.mirrored_bias
     rail_edges = set()
     args = dict(faces=caps, thickness=inset, depth=shift, use_even_offset=even,
                 use_relative_offset=relative, use_interpolate=interpolate)
@@ -337,64 +342,56 @@ def bevel(bm, caps, inset, shift, individual, segments=1, options=(True, False, 
     if material >= 0:
         for face in walls:
             face.material_index = material
-    if len(options) >= 25 and options[19] == 'CAGE' and options[10]:
-        counts = list(reversed([int(n) for n in options[10].split(',')])) + [segments]
-        shaped = smooth_span(caps, walls, counts, *options[20:24],
-                             twist=options[25] if len(options)>25 else 0.,
-                             resets=options[26] if len(options)>26 else None)
-        if cage_status is not None and not shaped:
-            cage_status.append('Span Cage needs continuous quad walls')
+    if bend_angle:
+        if not bend_rings(bend_groups, walls, segments, shift, bend_angle, bend_direction):
+            if cage_status is not None:
+                cage_status.append('Bend needs extrusion and continuous wall rings')
         bm.normal_update()
     return walls
 
 
+def preview_bevel(bm, caps, *args, **kwargs):
+    """Track stage birth on disposable preview meshes, never on the edit mesh."""
+    layer = bm.faces.layers.int[PREVIEW_ORDER_LAYER]
+    rank = max((face[layer] for face in caps), default=0)+1
+    walls = bevel(bm, caps, *args, **kwargs)
+    for face in [*caps, *walls]:
+        if face.is_valid:
+            face[layer] = rank
+    return walls
+
+
 def resolved_stages(states):
-    """Resolve selection edits before replay, leaving the original stage history undoable."""
-    fields = {'S':6, 'T':7, 'F':8, 'G':9, 'L':9, 'C':17}
-    options = [list(s[4]) + [0] * max(0, 19-len(s[4])) for s in states]
+    """Resolve selected-stage edits; frozen cage fields stay as inert history slots."""
+    fields = {'S':Option.PROFILE, 'T':Option.TWIST, 'F':Option.PROFILE_BIAS, 'G':Option.SEGMENT_BIAS, 'L':Option.SEGMENT_BIAS, 'C':Option.MIRRORED_BIAS}
+    options = [list(StageOptions.read(s[4])) for s in states]
     counts = [s[2] for s in states]
-    # A later Per Stage edit can cover part of an earlier Span Cage.
-    # Resolve both kinds of segment edits in the order they were made.
-    for i,opt in enumerate(options):
-        for depth, count in enumerate(opt[16].split(),1):
+    for i, opt in enumerate(options):
+        if opt[Option.PROFILE_MODE] == 'CAGE':
+            opt[Option.JOIN_BANDS] = ''
+        opt[Option.PROFILE_MODE] = 'STAGE'
+        for depth, count in enumerate(opt[Option.SLICE_COUNTS].split(), 1):
             if depth <= i:
                 counts[i-depth] = int(count)
-        if opt[10] and len(opt) >= 25 and opt[19] == 'CAGE':
-            depth = len(opt[10].split(','))
-            start = max(0, i-depth)
-            counts[start:i+1] = [opt[24]]*(i-start+1)
-    for i,opt in enumerate(options):
-        if opt[10]:
-            depth = len(opt[10].split(','))
-            opt[10] = ','.join(str(n) for n in reversed(counts[max(0,i-depth):i]))
     for i, opt in enumerate(options):
-        for entry in opt[15].split():
+        if opt[Option.JOIN_BANDS]:
+            depth = len(opt[Option.JOIN_BANDS].split(','))
+            opt[Option.JOIN_BANDS] = ','.join(str(n) for n in reversed(counts[max(0,i-depth):i]))
+        for entry in opt[Option.STAGE_RESETS].split():
             key, depth = entry.split(':')
-            start = max(0, i-int(depth))
-            for j in range(start, i):
-                previous = options[j]
+            for previous in options[max(0,i-int(depth)):i]:
                 previous[fields[key]] = 0
-                if key == 'G':  # Legacy combined spacing reset.
-                    previous[17] = 0
-                if len(previous) >= 25 and previous[19] == 'CAGE' and previous[10]:
-                    if len(previous) == 25:
-                        previous.append(0.)  # Pre-twist cage history.
-                    if len(previous) == 26:
-                        previous.append({})  # Replay-only stage cutoffs.
-                    cage_start = max(0, j-len(previous[10].split(',')))
-                    cutoff = max(0, start-cage_start)
-                    for token in ('L','C') if key == 'G' else (key,):
-                        masks = previous[26]
-                        masks[token] = min(cutoff, masks.get(token, cutoff))
-        if opt[10]:
-            start = max(0,i-opt[10].count(',')-1)
+                if key == 'G':
+                    previous[Option.MIRRORED_BIAS] = 0
+        if opt[Option.JOIN_BANDS]:
+            start = max(0,i-opt[Option.JOIN_BANDS].count(',')-1)
             total = sum(counts[start:i+1])
             for j in range(start,i+1):
-                options[j][6] += opt[12]
-                options[j][8] = max(-1,min(1,options[j][8]+opt[13]))
-                options[j][17] = max(-2,min(2,options[j][17]+opt[11]))
-                options[j][9] = max(-2,min(2,options[j][9]+opt[18]))
-                options[j][7] += opt[14]*counts[j]/total
+                options[j][Option.PROFILE] += opt[Option.SPAN_PROFILE]
+                options[j][Option.PROFILE_BIAS] = max(-1,min(1,options[j][Option.PROFILE_BIAS]+opt[Option.SPAN_PROFILE_BIAS]))
+                options[j][Option.MIRRORED_BIAS] = max(-2,min(2,options[j][Option.MIRRORED_BIAS]+opt[Option.SPAN_BIAS]))
+                options[j][Option.SEGMENT_BIAS] = max(-2,min(2,options[j][Option.SEGMENT_BIAS]+opt[Option.SPAN_SEGMENT_BIAS]))
+                options[j][Option.TWIST] += opt[Option.SPAN_TWIST]*counts[j]/total
     return [(s[0],s[1],n,s[3],tuple(opt),s[-1]) for s,opt,n in zip(states,options,counts)]
 
 
@@ -415,7 +412,10 @@ def apply_stage(context, inset, shift, individual, segments, options):
     bmesh.update_edit_mesh(mesh, loop_triangles=True, destructive=True)
 
 
-class MODESTBEVEL_OT_polygon_bevel(BevelViewport, InsetOptions, bpy.types.Operator):
+class MODESTBEVEL_OT_polygon_bevel(PolygonStackHistory, BevelViewport, InsetOptions, bpy.types.Operator):
+    stack_option_names = StageOptions._fields
+    stack_resolve = staticmethod(resolved_stages)
+    stack_checkpoint = staticmethod(StageCheckpoint)
     bl_idname = 'mesh.modestbevel_polygon_bevel'
     bl_label = 'Modo Polygon Bevel'
     bl_description = 'Adjust signed inset and extrusion on selected faces'
@@ -423,7 +423,7 @@ class MODESTBEVEL_OT_polygon_bevel(BevelViewport, InsetOptions, bpy.types.Operat
     supports_polygon_directions = True
 
     inset: FloatProperty(name='Inset', subtype='DISTANCE', unit='LENGTH')
-    shift: FloatProperty(name='Shift', subtype='DISTANCE', unit='LENGTH')
+    shift: FloatProperty(name='Extrusion', subtype='DISTANCE', unit='LENGTH')
     individual: BoolProperty(name='Individual Faces')
     segments: IntProperty(name='Segments', default=1, min=1, max=MAX_SEGMENTS)
 
@@ -455,23 +455,32 @@ class MODESTBEVEL_OT_polygon_bevel(BevelViewport, InsetOptions, bpy.types.Operat
         if not caps:
             self.report({'INFO'}, 'Select one or more visible faces')
             return {'CANCELLED'}
+        self.window = context.window
         self.area = context.area
         self.region = context.region
         bevel_numbers.initialize(self)
         self.obj = context.edit_object
         bevel_numbers.sample_unit(self, context)
         self.mesh = self.obj.data
+        self.preview_matrix = self.obj.matrix_world.copy()
         self.mesh_key = self.mesh.as_pointer()
         if self.mesh_key in _sessions:
             self.report({'INFO'}, 'A Polygon Bevel is already active on this mesh')
             return {'CANCELLED'}
+        self.subdivision = SubdivisionPreview(self.obj,context.scene)
+        self.modifier_mask = ModifierEditVisibility(self.obj)
+        self.fallback_preview = self.fallback_suspended = False
+        self.subdiv_surface = self.source_cage = None
+        self.subdiv_hint = ''
         self.drag = None
         self.drag_handles = {}
         self.adjustment = AdjustmentGesture()
+        self.initialize_gizmos()
         self.chain_adjustment = AdjustmentGesture()
         self.stage_selection = StageSelection()
         self.walk_cage = False
         self.active_stage_outline = None
+        self.span_surface = self.active_stage_surface = None
         self.popup_open = False
         self.action_hint = ''
         self.click_origin = None
@@ -485,8 +494,10 @@ class MODESTBEVEL_OT_polygon_bevel(BevelViewport, InsetOptions, bpy.types.Operat
         self.handle_handler = None
         self.handle_drag = None
         self.segment_drag = None
+        self.held_adjustment = None
         self.segments = 1
         self.profile = self.twist = 0
+        self.bend_angle = self.bend_direction = self.bend_activation_angle = 0
         self.profile_bias = self.segment_bias = self.mirrored_bias = 0
         self.join_bands = ''
         self.profile_mode = 'STAGE'
@@ -508,7 +519,9 @@ class MODESTBEVEL_OT_polygon_bevel(BevelViewport, InsetOptions, bpy.types.Operat
         self.chain_tap = None
         self.last_mouse_axis = None
         self.next_stages = []
+        self.initialize_stack_history()
         self.stage_batches = []
+        self.replay_prefix = ReplayPrefix()
         self.set_anchor(bm, caps)
         read_shortcuts(self, preferences(context))
         self.axis = ('Auto' if preferences(context).polygon_bevel_direction_lock
@@ -516,11 +529,19 @@ class MODESTBEVEL_OT_polygon_bevel(BevelViewport, InsetOptions, bpy.types.Operat
         if self.axis:
             self.begin_drag(context, event)
         self.base = bm.copy()
+        order_layer = (self.base.faces.layers.int.get(PREVIEW_ORDER_LAYER)
+                       or self.base.faces.layers.int.new(PREVIEW_ORDER_LAYER))
+        if self.base.faces.layers.int.get(ROLE_LAYER) is None:
+            self.base.faces.layers.int.new(ROLE_LAYER)
+        for face in self.base.faces:
+            face[order_layer] = 0
         self.original = self.base.copy()
         self.shader = gpu.shader.from_builtin('POLYLINE_UNIFORM_COLOR')
         self.surface_shader = gpu.shader.from_builtin('FLAT_COLOR')
+        self.selection_shader = make_selection_shader()
         self.preview_shader = make_preview_shader()
-        self.matcap_key = self.matcap = None
+        self.surface_lighting = SurfaceLighting()
+        self.surface_lights = {self.region.as_pointer():self.surface_lighting}
         self.handler = bpy.types.SpaceView3D.draw_handler_add(
             self.draw_wire, (), 'WINDOW', 'POST_VIEW')
         self.handle_handler = bpy.types.SpaceView3D.draw_handler_add(
@@ -531,57 +552,7 @@ class MODESTBEVEL_OT_polygon_bevel(BevelViewport, InsetOptions, bpy.types.Operat
         return {'RUNNING_MODAL'}
 
     def header(self):
-        prefix = f"{self.action_hint}   |   " if self.action_hint else ""
-        if self.adjustment.latched and getattr(self, 'held_adjustment', None):
-            prop = self.adjusted_property(self.held_adjustment[0])
-            prefix = f'{self.properties.bl_rna.properties[prop].name} · Move mouse · LMB confirms   |   ' + prefix
-        level = control_level(bpy.context)
-        if self.stage_selection.active:
-            count = len(self.previous_stages)+1
-            first,last = self.stage_selection.bounds(count)
-            active = count-self.stage_selection.cursor
-            mode = 'All Stages' if self.chain_started is not None else 'Span Cage' if self.walk_cage else 'Per Stage'
-            self.area.header_text_set(
-                f'{prefix}Stage {active}/{count} · Selected {first+1}–{last+1} · {mode}   '
-                f'↑/↓ Walk · Shift-↑/↓ Extend   Shaping keys edit selection · RMB Segments   '
-                f'{self.action_keys["profile_mode"]}: Profile Mode   B/Enter Apply · Esc Cancel')
-            self.area.tag_redraw()
-            return
-        if level == 'BASIC' or (self.in_cage() and level != 'PRO'):
-            scope = 'Span Cage active · Pro' if self.in_cage() else 'Span active · Standard' if self.join_bands else ''
-            drag = 'Follow Gizmo' if preferences(bpy.context).polygon_bevel_drag_direction=='GIZMO' else 'Modo Behavior · Drag X/Y'
-            self.area.header_text_set(f'{prefix}Polygon Bevel   Inset {self.inset:.4g}   Shift {self.shift:.4g}   Segments {self.segments}   {drag}   RMB drag: Segments   R: Repeat   {scope}')
-            self.area.tag_redraw()
-            return
-        if self.chain_started is not None and not self.join_bands:
-            prefix = f'All Stages · {len(self.previous_stages)+1}   |   ' + prefix
-        if self.in_cage():
-            self.area.header_text_set(
-                f'{prefix}Span Cage · {2+self.join_bands.count(",")} stages   '
-                f'{self.action_keys["profile"]} Smooth {self.cage_smooth:.2f}   '
-                f'{self.action_keys["segment_bias"]} Spacing {self.cage_spacing:.2f}   '
-                f'{self.action_keys["mirrored_bias"]} Center {self.cage_center:.2f}   '
-                f'{self.action_keys["profile_bias"]} Bias {self.cage_bias:.2f}   '
-                f'{self.action_keys["twist"]} Twist {degrees(self.cage_twist):.1f}°   {self.action_keys["profile_mode"]}: Per Stage   '
-                f'RMB: {self.cage_segments} segment(s) per stage')
-            self.area.tag_redraw()
-            return
-        if self.join_bands:
-            self.area.header_text_set(
-                f'{prefix}Span · {1+len(self.join_bands.split(","))} stages   ↑/↓   ' + (f'{self.action_keys["profile_mode"]}: Span Cage   ' if level == 'PRO' else '') + f'{self.action_keys["segment_bias"]} Spacing {self.span_segment_bias:.2f}   {self.action_keys["mirrored_bias"]} Center Bias {self.span_bias:.2f}'
-                f'   {self.action_keys["profile"]} Profile {self.span_profile:.4g}   {self.action_keys["profile_bias"]} Bias {self.span_profile_bias:.2f}   {self.action_keys["twist"]} Twist {degrees(self.span_twist):.1f}°   RMB Drag: Slices   Double-RMB: Reset')
-            self.area.tag_redraw()
-            return
-        mode = 'Individual' if self.individual else 'Region'
-        axis = getattr(self, 'axis', None)
-        gesture = f'{axis} axis | Click switches axis' if axis else 'Drag X/Y | Inset / Shift   MMB: Navigate'
-        if preferences(bpy.context).polygon_bevel_drag_direction=='GIZMO':
-            gesture = 'Follow Gizmo | Drag along a handle direction   MMB: Navigate'
-        self.area.header_text_set(
-            f'{prefix}Polygon Bevel  |  Inset {self.inset:.5g}   Shift {self.shift:.5g}  (local units)  |  {mode}'
-            f'  |  Segments {self.segments} (RMB drag)   {self.action_keys["profile"]}: Profile {self.profile:.4g}   {self.action_keys["twist"]}: Twist {degrees(self.twist):.1f}°   {self.action_keys["profile_bias"]}: Profile Bias {self.profile_bias:.2f}   {self.action_keys["segment_bias"]}: Spacing {self.segment_bias:.2f}   {self.action_keys["mirrored_bias"]}: Center Bias {self.mirrored_bias:.2f}   Hold to adjust / double-tap to reset   {gesture}   X/Y Type   I Individual   Shift-click Next   R Repeat   Ctrl-Z Undo   B/RMB/Enter Apply   Esc Cancel'
-            f'   {self.snap_modifier.title()}: Snap during drag')
-        self.area.tag_redraw()
+        bevel_status.update(self)
 
     def set_anchor(self, bm, caps):
         face = bm.faces.active if bm.faces.active in caps else caps[0]
@@ -606,7 +577,12 @@ class MODESTBEVEL_OT_polygon_bevel(BevelViewport, InsetOptions, bpy.types.Operat
             return {'Inset':'inset','Shift':'shift'}.get(self.axis or self.stroke_axis)
 
     def refresh_shape(self):
+        self.segments = activation_segments(self.segments, self.bend_angle, self.bend_activation_angle)
+        self.bend_activation_angle = self.bend_angle
+        if self.bend_angle and not self.shift:
+            self.action_hint = 'Add extrusion to bend this stage'
         self.has_value = self.has_shape()
+        self.adopt_stack_history(bpy.context)
         if self.has_value or (self.all_stages_preview() and self.previous_stages):
             self.preview()
         else:
@@ -619,32 +595,42 @@ class MODESTBEVEL_OT_polygon_bevel(BevelViewport, InsetOptions, bpy.types.Operat
         return self.stage_selection.active or self.chain_started is not None or bool(self.numeric_entry and self.numeric_entry['chain'])
 
     def preview(self):
+        self.adopt_stack_history(bpy.context)
         all_rings = self.stage_selection.active or (self.all_stages_preview() and not self.join_bands)
         replay = bool(self.join_bands or self.stage_resets or self.slice_counts or all_rings)
-        bm = self.original.copy() if replay else self.base.copy()
+        walking = bool(self.walking_scope())
+        if self.numeric_entry and self.numeric_entry['chain'] and not self.numeric_entry['snapshot'].get('selection'):
+            walking = False
+        scope = self.stage_selection.bounds(len(self.previous_stages)+1)
+        current = self.settings()
+        stages = resolved_stages([s[-1] for s in self.previous_stages]+[current]) if replay else []
+        prefix_count = scope[0] if walking else 0
+        if prefix_count:
+            bm, caps, prior = self.replay_prefix.copy(self.original, stages[:prefix_count], selected, preview_bevel)
+        else:
+            bm = self.original.copy() if replay else self.base.copy()
+            caps, prior = selected(bm), set()
         try:
-            caps = selected(bm)
-            prior = set()
             span_points = []
             active_points = []
+            span_faces, active_faces = set(), set()
             active_anchor = None
-            walking = bool(self.walking_scope())
-            if self.numeric_entry and self.numeric_entry['chain'] and not self.numeric_entry['snapshot'].get('selection'):
-                walking = False
-            scope = self.stage_selection.bounds(len(self.previous_stages)+1)
             active_index = len(self.previous_stages)-self.stage_selection.cursor
-            current = self.settings()
             if replay:
-                stages = resolved_stages([s[-1] for s in self.previous_stages]+[current])
                 current = stages[-1]
                 depth = len(self.previous_stages) if all_rings else len(self.join_bands.split(',')) if self.join_bands else 0
-                for index, (inset,shift,segments,individual,options,_) in enumerate(stages[:-1]):
+                for index, (inset,shift,segments,individual,options,_) in enumerate(stages[prefix_count:-1], prefix_count):
                     highlight = scope[0] <= index <= scope[1] if walking else index >= len(stages)-1-depth
                     if highlight:
                         span_points.extend(self.outline_points(caps, individual))
                     if walking and index == active_index:
                         active_points.extend(self.outline_points(caps, individual))
-                    prior.update(bevel(bm,caps,inset,shift,individual,segments,options))
+                    stage_walls = preview_bevel(bm,caps,inset,shift,individual,segments,options)
+                    prior.update(stage_walls)
+                    if walking and highlight:
+                        span_faces.update(stage_walls)
+                    if walking and index == active_index:
+                        active_faces.update(stage_walls)
                     if walking and index == scope[1]:
                         span_points.extend(self.outline_points(caps, individual))
                     if walking and index == active_index:
@@ -663,7 +649,13 @@ class MODESTBEVEL_OT_polygon_bevel(BevelViewport, InsetOptions, bpy.types.Operat
             cage_status = []
             if walking and active_index == len(self.previous_stages):
                 active_points.extend(self.outline_points(caps, self.individual))
-            walls = bevel(bm, caps, self.inset, self.shift, self.individual, current[2], current[4], cage_status)
+            walls = preview_bevel(bm, caps, self.inset, self.shift, self.individual, current[2], current[4], cage_status)
+            if walking and scope[1] == len(self.previous_stages):
+                span_faces.update(walls)
+                span_faces.update(caps)
+            if walking and active_index == len(self.previous_stages):
+                active_faces.update(walls)
+                active_faces.update(caps)
             if cage_status:
                 self.action_hint = cage_status[0]
             if prior:
@@ -675,10 +667,10 @@ class MODESTBEVEL_OT_polygon_bevel(BevelViewport, InsetOptions, bpy.types.Operat
             points = [self.obj.matrix_world @ v.co for edge in edges for v in edge.verts]
             self.batch = batch_for_shader(self.shader, 'LINES', {'pos': points}) if points else None
             if replay:
-                self.surface = self.surface_batch(bm, caps, walls)
+                self.surface = self.surface_batch(bm, caps, walls, caps)
             else:
                 self.expanded_walls = None
-                self.surface = self.surface_batch(bm, caps + walls)
+                self.surface = self.surface_batch(bm, caps + walls, None, caps)
             self.cap_outline = self.outline_batch(caps)
             if walking and scope[1] == len(self.previous_stages):
                 span_points.extend(self.outline_points(caps, self.individual))
@@ -686,6 +678,9 @@ class MODESTBEVEL_OT_polygon_bevel(BevelViewport, InsetOptions, bpy.types.Operat
             if walking and active_index == len(self.previous_stages):
                 active_points.extend(self.outline_points(caps, self.individual))
             self.active_stage_outline = batch_for_shader(self.shader, 'LINES', {'pos': active_points}) if active_points else None
+            self.span_surface = self.selection_face_batch(bm, span_faces - active_faces)
+            self.active_stage_surface = self.selection_face_batch(bm, active_faces)
+            self.update_subdivision(bm,caps,span_faces,active_faces)
             if active_anchor:
                 self.center, self.normal, self.tangent = active_anchor
                 self.handle_center = self.center.copy()
@@ -698,27 +693,50 @@ class MODESTBEVEL_OT_polygon_bevel(BevelViewport, InsetOptions, bpy.types.Operat
         points = self.outline_points(caps)
         return batch_for_shader(self.shader, 'LINES', {'pos': points}) if points else None
 
+    def selection_face_batch(self, bm, faces):
+        faces = {f for f in faces if f.is_valid}
+        if not faces:
+            return None
+        matrix = self.obj.matrix_world
+        points = [matrix @ loop.vert.co for triangle in surface_triangles(bm, faces) for loop in triangle]
+        return batch_for_shader(self.selection_shader, 'TRIS', {'pos': points}) if points else None
+
     def outline_points(self, caps, individual=False):
         cap_set = set(caps)
         edges = {edge for face in caps for edge in face.edges}
         return [self.obj.matrix_world @ v.co for e in edges
                 if individual or sum(f in cap_set for f in e.link_faces) == 1 for v in e.verts]
 
-    def surface_batch(self, bm, faces, walls=None):
+    def surface_batch(self, bm, faces, walls=None, cap_faces=()):
         # Keep replay walls drawable separately when the next stage starts.
-        surface = {'pos': [], 'normal': []}
-        wall_surface = {'pos': [], 'normal': []}
+        surface = {'pos': [], 'normal': [], 'baseColor': [], 'materialData': []}
+        wall_surface = {'pos': [], 'normal': [], 'baseColor': [], 'materialData': []}
         targets = dict.fromkeys(faces, surface)
         if walls is not None:
             targets.update(dict.fromkeys(walls, wall_surface))
         matrix = self.obj.matrix_world
         normal_matrix = matrix.to_3x3().inverted_safe().transposed()
-        for triangle in surface_triangles(bm, targets):
+        stage_layer = bm.faces.layers.int.get(PREVIEW_ORDER_LAYER)
+        bm.faces.index_update()
+        cap_set = set(cap_faces)
+        def priority(triangle):
+            face = triangle[0].face
+            return (face[stage_layer] if stage_layer is not None else 0,
+                    face in cap_set, face.index)
+        # Primitive order settles ties in the color-only pass. All triangles of
+        # a polygon stay together; newer stages and the current cap draw last.
+        materials = {}
+        for triangle in sorted(surface_triangles(bm, targets), key=priority):
             face = triangle[0].face
             target = targets[face]
+            if face.material_index not in materials:
+                materials[face.material_index] = face_material(self.obj,face)
+            color, material = materials[face.material_index]
             n = (normal_matrix @ face.normal).normalized()
             for loop in triangle:
                 target['pos'].append(matrix @ loop.vert.co)
+                target['baseColor'].append(color)
+                target['materialData'].append(material)
                 target['normal'].append((normal_matrix @ loop.vert.normal).normalized() if face.smooth else n)
         if walls is not None:
             self.expanded_walls = batch_for_shader(self.preview_shader, 'TRIS', wall_surface) if wall_surface['pos'] else None
@@ -726,65 +744,142 @@ class MODESTBEVEL_OT_polygon_bevel(BevelViewport, InsetOptions, bpy.types.Operat
             return batch_for_shader(self.preview_shader, 'TRIS', surface)
 
     def bind_surface(self, context):
-        shading = context.space_data.shading
-        key = ((shading.studio_light, shading.show_specular_highlight)
-               if shading.type == 'SOLID' and shading.light == 'MATCAP' and preferences(context).polygon_bevel_use_matcap else None)
-        if self.matcap_key != key:
-            self.matcap_key, self.matcap = key, None
-            if key:
-                light = next((s for s in context.preferences.studio_lights
-                              if s.type == 'MATCAP' and s.name == key[0]), None)
-                if light:
-                    try:
-                        self.matcap = matcap_texture(light.path, key[1])
-                    except (ImportError, RuntimeError, ValueError, TypeError) as exc:
-                        print('Modest: MatCap unavailable:', exc)
-        shader = self.preview_shader
-        shader.bind()
-        shader.uniform_float('projectionView', context.region_data.perspective_matrix)
-        shader.uniform_float('viewRotation', context.region_data.view_matrix.to_3x3())
-        prefs = preferences(context)
-        shader.uniform_float('surfaceStyle', (*[c*prefs.polygon_bevel_surface_brightness for c in prefs.polygon_bevel_surface_tint], float(self.matcap is not None)))
-        if self.matcap is not None:
-            shader.uniform_sampler('matcap', self.matcap)
+        key = context.region.as_pointer()
+        if key not in self.surface_lights:
+            self.surface_lights[key] = SurfaceLighting()
+        self.surface_lighting = self.surface_lights[key]
+        return self.surface_lighting.bind(self.preview_shader,context,preferences(context),self.obj)
+
+    def update_subdivision(self, bm, caps, span_faces=(), active_faces=()):
+        if self.action_hint==self.subdiv_hint:
+            self.action_hint = ''
+        self.subdiv_hint = ''
+        previous = self.subdiv_surface is not None
+        self.subdiv_surface = self.source_cage = None
+        prefs = preferences(bpy.context)
+        modifiers = self.modifier_mask.visible_modifiers()
+        settings = self.subdivision.settings(modifiers)
+        if prefs.polygon_bevel_use_subdivision and settings is not None:
+            self.modifier_mask.restore()
+            layer = bm.faces.layers.int.get(ROLE_LAYER) or bm.faces.layers.int.new(ROLE_LAYER)
+            caps,span_faces,active_faces = set(caps),set(span_faces),set(active_faces)
+            for f in bm.faces:
+                f[layer] = ((CAP if f in caps else 0)|(SPAN if f in span_faces else 0)|
+                            (ACTIVE if f in active_faces else 0)|(HIDDEN if f.hide else 0))
+            try:
+                with self.subdivision.evaluate(bm,prefs.polygon_bevel_subdivision_limit) as mesh:
+                    if mesh is not None:
+                        self.subdiv_surface,self.span_surface,self.active_stage_surface = mesh_batches(self,mesh,PREVIEW_ORDER_LAYER)
+                if self.subdiv_surface is not None:
+                    rank = bm.faces.layers.int.get(PREVIEW_ORDER_LAYER)
+                    points = [self.obj.matrix_world@v.co for e in bm.edges if not e.hide
+                              and not any(f[rank]>0 for f in e.link_faces) for v in e.verts]
+                    self.source_cage = batch_for_shader(self.shader,'LINES',{'pos':points}) if points else None
+                elif self.subdivision.reason:
+                    self.subdiv_hint = self.action_hint = self.subdivision.reason
+            except (RuntimeError,ValueError,TypeError) as exc:
+                self.subdivision.clear()
+                self.subdiv_surface = self.source_cage = None
+                self.subdiv_hint = self.action_hint = 'Subdivision preview unavailable: '+str(exc)
+        else:
+            self.subdivision.clear()
+            if self.subdivision.reason:
+                self.subdiv_hint = self.action_hint = self.subdivision.reason
+        self.fallback_preview = bool(modifiers and self.subdiv_surface is None)
+        self.fallback_suspended = False
+        if self.fallback_preview:
+            self.modifier_mask.defer(modifiers)
+            if not self.subdiv_hint.startswith('Base mesh preview'):
+                detail = self.subdiv_hint or 'modifier preview is disabled'
+                self.subdiv_hint = self.action_hint = 'Base mesh preview: '+detail
+        else:
+            self.modifier_mask.restore()
+        if previous != (self.subdiv_surface is not None) and self.masked:
+            self.unmask_source()
+
+    def suspend_fallback(self):
+        if self.fallback_preview:
+            self.modifier_mask.restore()
+            self.unmask_source()
+            self.fallback_suspended = True
+            self.region.tag_redraw()
+
+    def resume_preview(self, context):
+        transformed = self.obj.matrix_world != self.preview_matrix
+        if transformed:
+            # Cached cage/surface batches contain world positions, unlike the
+            # reversible modeling meshes, which remain in object space.
+            self.rebuild_chain_base()
+        if (transformed or self.fallback_preview or self.subdiv_surface is not None or
+                ((self.has_value or self.previous_stages)
+                 and any(m.show_viewport and m.show_in_editmode for m in self.obj.modifiers))):
+            self.refresh_shape()
+        self.preview_matrix = self.obj.matrix_world.copy()
 
     def mask_source(self):
         if self.masked:
             return
         bm = bmesh.from_edit_mesh(self.mesh)
-        faces = set(selected(bm))
-        edges = {e for f in faces for e in f.edges if all(p in faces for p in e.link_faces)}
-        verts = {v for f in faces for v in f.verts if all(e in edges for e in v.link_edges)}
-        for seq, elems in (('faces', faces), ('edges', edges), ('verts', verts)):
-            getattr(bm, seq).index_update()
+        # Adding custom-data layers can invalidate existing element wrappers.
+        # Allocate all domains before collecting the elements to hide.
+        for name in ('faces', 'edges', 'verts'):
+            layer_name = f'.modestbevel_mask_{self.mesh_key}_{name}'
+            getattr(bm, name).layers.int.new(layer_name)
+            self.masked.append((name, layer_name))
+        if self.subdiv_surface is not None:
+            faces,edges,verts = set(bm.faces),set(bm.edges),set(bm.verts)
+        else:
+            faces = set(selected(bm))
+            edges = {e for f in faces for e in f.edges if all(p in faces for p in e.link_faces)}
+            verts = {v for f in faces for v in f.verts if all(e in edges for e in v.link_edges)}
+        for name, elems in (('faces', faces), ('edges', edges), ('verts', verts)):
+            collection = getattr(bm, name)
+            layer_name = f'.modestbevel_mask_{self.mesh_key}_{name}'
+            layer = collection.layers.int[layer_name]
             for elem in elems:
                 if not elem.hide:
-                    self.masked.append((seq, elem.index, elem.select))
+                    elem[layer] = 1 | (2 if elem.select else 0)
                     elem.hide = True
         bmesh.update_edit_mesh(self.mesh, loop_triangles=False, destructive=False)
 
     def unmask_source(self):
-        if self.masked:
+        if not self.masked:
+            return
+        try:
             if self.mesh.is_editmode:
                 bm = bmesh.from_edit_mesh(self.mesh)
-                for seq in (bm.faces, bm.edges, bm.verts):
-                    seq.ensure_lookup_table()
-                for name, index, was_selected in self.masked:
-                    elem = getattr(bm, name)[index]
-                    elem.hide = False
-                    elem.select = was_selected
+                for name, layer_name in self.masked:
+                    collection = getattr(bm, name)
+                    layer = collection.layers.int.get(layer_name)
+                    if layer is not None:
+                        for elem in collection:
+                            flags = elem[layer]
+                            if flags & 1:
+                                elem.hide = False
+                                elem.select = bool(flags & 2)
+                        collection.layers.int.remove(layer)
                 bmesh.update_edit_mesh(self.mesh, loop_triangles=False, destructive=False)
             else:
                 collections = {'faces': self.mesh.polygons, 'edges': self.mesh.edges,
                                'verts': self.mesh.vertices}
-                for name, index, was_selected in self.masked:
-                    elem = collections[name][index]
-                    elem.hide = False
-                    elem.select = was_selected
+                for name, layer_name in self.masked:
+                    layer = self.mesh.attributes.get(layer_name)
+                    if layer is not None:
+                        for elem, value in zip(collections[name], layer.data):
+                            if value.value & 1:
+                                elem.hide = False
+                                elem.select = bool(value.value & 2)
+                        self.mesh.attributes.remove(layer)
                 self.mesh.update()
+        except (ReferenceError, RuntimeError):
+            # The owning mesh may have been deleted by an outside operation.
+            pass
+        finally:
             self.masked.clear()
 
     def idle_surface(self):
+        self.adopt_stack_history(bpy.context)
+        self.span_surface = self.active_stage_surface = None
         self.active_stage_outline = None
         self.expanded_walls = None
         self.span_outline = None
@@ -792,93 +887,146 @@ class MODESTBEVEL_OT_polygon_bevel(BevelViewport, InsetOptions, bpy.types.Operat
         self.cap_outline = None
         if self.previous_stages:
             caps = selected(self.base)
-            self.surface = self.surface_batch(self.base, caps)
+            self.surface = self.surface_batch(self.base, caps, None, caps)
             self.cap_outline = self.outline_batch(caps)
+            bm = self.base.copy()
+            try:
+                self.update_subdivision(bm,selected(bm))
+            finally:
+                bm.free()
             self.mask_source()
         else:
+            self.subdivision.clear()
+            self.modifier_mask.restore()
+            self.fallback_preview = self.fallback_suspended = False
+            if self.action_hint == self.subdiv_hint:
+                self.action_hint = ''
+            self.subdiv_hint = ''
+            self.subdiv_surface = self.source_cage = None
             self.unmask_source()
 
     def draw_wire(self):
-        if bpy.context.region != self.region:
+        if self.fallback_suspended:
             return
+        if bpy.context.region != self.region:
+            # The full source cage is masked for a smooth preview. Keep solid
+            # reference views useful too, with their own shading/camera state.
+            context = bpy.context
+            if (self.subdiv_surface is None or context.scene!=self.subdivision.source_scene
+                    or context.space_data.type!='VIEW_3D' or context.space_data.shading.type!='SOLID'
+                    or not self.obj.visible_get(view_layer=context.view_layer,viewport=context.space_data)):
+                return
         depth = gpu.state.depth_test_get()
         mask = gpu.state.depth_mask_get()
         blend = gpu.state.blend_get()
         try:
             gpu.state.depth_test_set('LESS_EQUAL')
             gpu.state.depth_mask_set(True)
-            self.bind_surface(bpy.context)
+            style = self.bind_surface(bpy.context)
+            prefs = preferences(bpy.context)
             full_preview = self.all_stages_preview() or (self.has_value and (
                 self.join_bands or self.stage_resets or self.slice_counts))
             batches = [] if full_preview else self.visible_stages()
-            for wire, surface, full in batches:
-                if surface:
-                    surface.draw(self.preview_shader)
+            surfaces = [surface for _, surface, _ in batches if surface]
             if full_preview and self.expanded_walls:
-                self.expanded_walls.draw(self.preview_shader)
+                surfaces.append(self.expanded_walls)
             if self.surface:
-                self.surface.draw(self.preview_shader)
+                surfaces.append(self.surface)
+            if self.subdiv_surface is not None:
+                surfaces = [self.subdiv_surface]
+            draw_preview_surfaces(self.preview_shader, surfaces,
+                                  prefs.polygon_bevel_clean_overlap,
+                                  prefs.polygon_bevel_overlap_strength, style)
             gpu.state.depth_mask_set(False)
-            self.shader.bind()
             prefs = preferences(bpy.context)
-            width = (bpy.context.preferences.system.ui_line_width if prefs.polygon_bevel_use_blender_width
-                     else prefs.polygon_bevel_line_width)
-            self.shader.uniform_float('viewportSize', gpu.state.viewport_get()[2:])
-            self.shader.uniform_float('lineWidth', width)
-            gpu.state.blend_set('ALPHA')
-            self.shader.uniform_float('color', (*prefs.polygon_bevel_wire_color, prefs.polygon_bevel_wire_opacity))
-            for wire, _, full in batches:
-                if wire:
-                    wire.draw(self.shader)
-            if self.batch:
-                self.batch.draw(self.shader)
-            cap_width = width + prefs.polygon_bevel_cap_width*bpy.context.preferences.system.ui_scale
-            if self.cap_outline and prefs.polygon_bevel_cap_width:
-                self.shader.uniform_float('lineWidth', cap_width)
-                self.cap_outline.draw(self.shader)
-                self.shader.uniform_float('lineWidth', width)
-            gpu.state.depth_test_set('GREATER')
-            alpha = prefs.polygon_bevel_hidden_opacity / 100
-            if alpha:
+            if self.stage_selection.active:
                 gpu.state.blend_set('ALPHA')
-                self.shader.uniform_float('color', (*prefs.polygon_bevel_hidden_color, alpha))
+                self.selection_shader.bind()
+                self.selection_shader.uniform_float('projectionView', bpy.context.region_data.perspective_matrix)
+                self.selection_shader.uniform_float('depthBias',
+                    8e-6*prefs.polygon_bevel_overlap_strength if prefs.polygon_bevel_clean_overlap else 0.)
+                self.selection_shader.uniform_float('depthParameters',self.surface_lighting.depth_parameters)
+                for test, opacity in (('LESS_EQUAL', prefs.polygon_bevel_stage_face_opacity),
+                                      ('GREATER', prefs.polygon_bevel_stage_face_hidden_opacity)):
+                    if not opacity:
+                        continue
+                    gpu.state.depth_test_set(test)
+                    for surface, color, strength in (
+                            (self.span_surface, prefs.polygon_bevel_span_color, prefs.polygon_bevel_span_opacity),
+                            (self.active_stage_surface, prefs.polygon_bevel_active_stage_color, prefs.polygon_bevel_active_stage_opacity)):
+                        if surface and strength:
+                            self.selection_shader.uniform_float('color', (*color, opacity*strength))
+                            surface.draw(self.selection_shader)
+                gpu.state.depth_test_set('LESS_EQUAL')
+            with line_depth(bpy.context.region_data):
+                width = (bpy.context.preferences.system.ui_line_width if prefs.polygon_bevel_use_blender_width
+                         else prefs.polygon_bevel_line_width)
+                bind_lines(self.shader,gpu.state.viewport_get()[2:],width,
+                           bpy.context.preferences.system.use_edit_mode_smooth_wire)
+                gpu.state.blend_set('ALPHA')
+                if self.source_cage:
+                    self.shader.uniform_float('color',edit_wire_color(bpy.context))
+                    self.source_cage.draw(self.shader)
+                self.shader.uniform_float('color', (*prefs.polygon_bevel_wire_color, prefs.polygon_bevel_wire_opacity))
                 for wire, _, full in batches:
                     if wire:
                         wire.draw(self.shader)
                 if self.batch:
                     self.batch.draw(self.shader)
-            if self.cap_outline:
-                self.shader.uniform_float('lineWidth', cap_width)
-                self.shader.uniform_float('color', (*prefs.polygon_bevel_cap_hidden_color, prefs.polygon_bevel_cap_hidden_opacity))
-                self.cap_outline.draw(self.shader)
-            if (self.join_bands or self.all_stages_preview()) and self.span_outline:
-                # Keep the cap's orange centerline inside its wider span outline.
-                for test, opacity in (('GREATER', alpha), ('LESS_EQUAL', 1.0)):
-                    if not opacity:
-                        continue
-                    gpu.state.depth_test_set(test)
-                    self.shader.uniform_float('lineWidth', width + prefs.polygon_bevel_span_width * bpy.context.preferences.system.ui_scale)
-                    self.shader.uniform_float('color', (*prefs.polygon_bevel_span_color, opacity*prefs.polygon_bevel_span_opacity))
-                    self.span_outline.draw(self.shader)
-                    if self.cap_outline:
-                        self.cap_outline.draw(self.shader)
-                        self.shader.uniform_float('lineWidth', width)
-                        self.shader.uniform_float('color', (*prefs.polygon_bevel_wire_color, prefs.polygon_bevel_wire_opacity))
-                        self.cap_outline.draw(self.shader)
-            if self.stage_selection.active and self.active_stage_outline:
-                for test,opacity in (('GREATER', alpha), ('LESS_EQUAL', 1.0)):
-                    if opacity:
+                cap_width = width + prefs.polygon_bevel_cap_width*bpy.context.preferences.system.ui_scale
+                if self.cap_outline and prefs.polygon_bevel_cap_width:
+                    self.shader.uniform_float('lineWidth', cap_width)
+                    self.cap_outline.draw(self.shader)
+                    self.shader.uniform_float('lineWidth', width)
+                gpu.state.depth_test_set('GREATER')
+                alpha = prefs.polygon_bevel_hidden_opacity / 100
+                if alpha:
+                    gpu.state.blend_set('ALPHA')
+                    self.shader.uniform_float('color', (*prefs.polygon_bevel_hidden_color, alpha))
+                    for wire, _, full in batches:
+                        if wire:
+                            wire.draw(self.shader)
+                    if self.batch:
+                        self.batch.draw(self.shader)
+                if self.cap_outline:
+                    self.shader.uniform_float('lineWidth', cap_width)
+                    self.shader.uniform_float('color', (*prefs.polygon_bevel_cap_hidden_color, prefs.polygon_bevel_cap_hidden_opacity))
+                    self.cap_outline.draw(self.shader)
+                if (self.join_bands or self.all_stages_preview()) and self.span_outline:
+                    # Keep the cap's orange centerline inside its wider span outline.
+                    for test, opacity in (('GREATER', alpha), ('LESS_EQUAL', 1.0)):
+                        if not opacity:
+                            continue
                         gpu.state.depth_test_set(test)
-                        self.shader.uniform_float('lineWidth', width + prefs.polygon_bevel_active_stage_width*bpy.context.preferences.system.ui_scale)
-                        self.shader.uniform_float('color', (*prefs.polygon_bevel_active_stage_color, opacity*prefs.polygon_bevel_active_stage_opacity))
-                        self.active_stage_outline.draw(self.shader)
+                        self.shader.uniform_float('lineWidth', width + prefs.polygon_bevel_span_width * bpy.context.preferences.system.ui_scale)
+                        self.shader.uniform_float('color', (*prefs.polygon_bevel_span_color, opacity*prefs.polygon_bevel_span_opacity))
+                        self.span_outline.draw(self.shader)
+                        if self.cap_outline:
+                            self.cap_outline.draw(self.shader)
+                            self.shader.uniform_float('lineWidth', width)
+                            self.shader.uniform_float('color', (*prefs.polygon_bevel_wire_color, prefs.polygon_bevel_wire_opacity))
+                            self.cap_outline.draw(self.shader)
+                if self.stage_selection.active and self.active_stage_outline:
+                    for test,opacity in (('GREATER', alpha), ('LESS_EQUAL', 1.0)):
+                        if opacity:
+                            gpu.state.depth_test_set(test)
+                            self.shader.uniform_float('lineWidth', width + prefs.polygon_bevel_active_stage_width*bpy.context.preferences.system.ui_scale)
+                            self.shader.uniform_float('color', (*prefs.polygon_bevel_active_stage_color, opacity*prefs.polygon_bevel_active_stage_opacity))
+                            self.active_stage_outline.draw(self.shader)
         finally:
             gpu.state.blend_set(blend)
             gpu.state.depth_mask_set(mask)
             gpu.state.depth_test_set(depth)
 
     def cleanup(self):
+        self.modifier_mask.restore()
+        bevel_status.clear(self)
+        bevel_feedback.cleanup(self)
+        self.clear_gizmo_input()
+        self.gizmo_line_shader = None
         self.clear_apply_timer()
+        self.subdivision.clear()
+        self.subdiv_surface = self.source_cage = None
         self.unmask_source()
         if _sessions.get(self.mesh_key) is self:
             del _sessions[self.mesh_key]
@@ -894,17 +1042,19 @@ class MODESTBEVEL_OT_polygon_bevel(BevelViewport, InsetOptions, bpy.types.Operat
         if self.original is not None:
             self.original.free()
             self.original = None
+        self.replay_prefix.clear()
         self.surface = None
-        self.matcap = None
+        self.surface_lighting = None
+        self.surface_lights.clear()
         self.readout_quad = self.readout_shader = None
         self.span_outline = None
         self.active_stage_outline = None
+        self.span_surface = self.active_stage_surface = None
         self.cap_outline = None
         self.batch = None
         self.stage_batches.clear()
         self.expanded_walls = None
         try:
-            self.area.header_text_set(None)
             self.area.tag_redraw()
         except ReferenceError:
             pass
@@ -912,16 +1062,66 @@ class MODESTBEVEL_OT_polygon_bevel(BevelViewport, InsetOptions, bpy.types.Operat
     def cancel(self, context):
         self.cleanup()
 
+    def owned_meshes(self):
+        return (self.mesh,)
+
+    def finish_external_edit(self):
+        self.cleanup()
+        self.report({'INFO'}, 'Mesh changed outside the bevel; preview closed and outside edits preserved')
+        return {'CANCELLED'}
+
+    def pause_interaction(self, context):
+        bevel_feedback.pause(self, context)
+        self.clear_gizmo_input()
+        self.subdivision.clear()
+        if self.numeric_entry:
+            bevel_numbers.close(self, False)
+        self.clear_apply_timer()
+        self.end_chain_gesture()
+        self.chain_adjustment.cancel()
+        self.chain_tap = None
+        if self.chain_started is not None:
+            self.chain_started = None
+            self.rebuild_chain_base()
+        self.chain_initial_prefix = ()
+        self.drag = self.segment_drag = self.handle_drag = self.held_adjustment = None
+        self.adjustment.cancel()
+        self.last_click = self.click_origin = None
+        self.await_axis_press = True
+        self.checkpoint()
+        self.suspend_fallback()
+        self.header()
+
     def modal(self, context, event):
+        event = translate(self, event)
         try:
-            hidden = gizmo_hidden(self)
-            result = self.handle(context, event)
-            if self.base is not None and not event.type.startswith('TIMER'):
-                if hidden != gizmo_hidden(self):
-                    self.region.tag_redraw()
-                bevel_numbers.observe(self)
-                bevel_readout.update(self, context, event)
-            return result
+            feedback_result = bevel_feedback.input_event(self, context, event)
+            if feedback_result is not None:
+                if not feedback_result & {'FINISHED','CANCELLED'}:
+                    bevel_status.update(self, context)
+                return feedback_result
+            routed = route_interface(self, context, event)
+            if routed is not None:
+                return routed
+            with gesture_context(self,context):
+                hidden = gizmo_hidden(self)
+                before_group = gizmo_state(self)
+                event, routed_gizmo = self.gizmo_input(context, event)
+                result = routed_gizmo if routed_gizmo is not None else self.handle(context, event)
+                if not result & {'FINISHED','CANCELLED'}:
+                    self.update_gizmo_group()
+                update_capture(self,event,result)
+                if self.base is not None and not event.type.startswith('TIMER'):
+                    if hidden != gizmo_hidden(self) or before_group != gizmo_state(self):
+                        self.region.tag_redraw()
+                    bevel_numbers.observe(self)
+                    bevel_readout.update(self, context, event)
+                    bevel_feedback.update(self, context, event)
+                    if 'PASS_THROUGH' in result:
+                        bevel_status.clear(self)
+                    else:
+                        bevel_status.update(self, context)
+                return result
         except Exception as exc:
             self.cleanup()
             self.report({'ERROR'}, str(exc))
@@ -952,14 +1152,9 @@ class MODESTBEVEL_OT_polygon_bevel(BevelViewport, InsetOptions, bpy.types.Operat
                     mouse_strokes=list(getattr(self,'mouse_strokes',[])))
 
     def numeric_allowed(self, context, prop, chain):
-        level = control_level(context)
-        if chain and self.walking_scope():
-            return level == 'PRO' if self.walk_cage else level != 'BASIC'
-        if chain or (self.in_cage() and prop not in {'inset','shift'}):
-            return level == 'PRO'
-        if prop in {'inset','shift'}:
-            return True
-        return level != 'BASIC' or (prop == 'segments' and not self.join_bands)
+        if chain and not self.walking_scope() and not feature_enabled(context,'all_stages',self):
+            return False
+        return property_enabled(context,prop,self)
 
     def numeric_apply(self, entry, value):
         prop = entry['prop']
@@ -968,7 +1163,13 @@ class MODESTBEVEL_OT_polygon_bevel(BevelViewport, InsetOptions, bpy.types.Operat
             if snapshot.get('selection'):
                 owner = snapshot['selection'][1] if prop.startswith('cage_') else len(snapshot['states'])-1-self.stage_selection.cursor
                 state = snapshot['effective'][owner]
-                initial = state[{'inset':0,'shift':1,'segments':2}[prop]] if prop in {'inset','shift','segments'} else state[4][tuple(InsetOptions.__annotations__).index(prop)]
+                first,last = snapshot['selection']
+                if prop == 'bend_angle':
+                    initial = sum(s[4][Option.BEND_ANGLE] for s in snapshot['effective'][first:last+1])
+                elif prop == 'bend_direction':
+                    initial = snapshot['effective'][first][4][Option.BEND_DIRECTION]
+                else:
+                    initial = state[{'inset':0,'shift':1,'segments':2}[prop]] if prop in {'inset','shift','segments'} else state[4][tuple(InsetOptions.__annotations__).index(prop)]
                 value -= initial
             self.change_chain(snapshot, prop, value)
         elif prop == 'segments' and self.join_bands:
@@ -1001,12 +1202,15 @@ class MODESTBEVEL_OT_polygon_bevel(BevelViewport, InsetOptions, bpy.types.Operat
         self.last_click = None
         self.inset, self.shift, self.segments, self.individual, options, self.has_value = state
         self.set_options(options)
+        self.bend_activation_angle = self.bend_angle
 
     def checkpoint(self):
+        self.adopt_stack_history(bpy.context)
         state = self.settings()
         before = self.history[self.history_pos]
         prefix = tuple(self.previous_stages)
-        if state != before or any(a is not b for a,b in zip(getattr(before,'prefix',prefix),prefix)):
+        if (state != before or len(getattr(before,'prefix',prefix)) != len(prefix)
+                or any(a is not b for a,b in zip(getattr(before,'prefix',prefix),prefix))):
             del self.history[self.history_pos + 1:]
             self.next_stages.clear()
             self.history.append(StageCheckpoint(state, prefix))
@@ -1025,7 +1229,7 @@ class MODESTBEVEL_OT_polygon_bevel(BevelViewport, InsetOptions, bpy.types.Operat
         walls = set()
         stages = resolved_stages([history[-1] for history in self.previous_stages])
         for inset, shift, segments, individual, options, _ in stages:
-            walls.update(bevel(self.base, caps, inset, shift, individual, segments, options))
+            walls.update(preview_bevel(self.base, caps, inset, shift, individual, segments, options))
         self.stage_batches = [(None, None, False)] * len(stages)
         if stages:
             walls = [f for f in walls if f.is_valid and f not in caps]
@@ -1050,12 +1254,12 @@ class MODESTBEVEL_OT_polygon_bevel(BevelViewport, InsetOptions, bpy.types.Operat
             self.base = self.original.copy()
             caps = selected(self.base)
             for inset,shift,segments,individual,opts,_ in stages[:-1]:
-                bevel(self.base,caps,inset,shift,individual,segments,opts)
+                preview_bevel(self.base,caps,inset,shift,individual,segments,opts)
             options = stages[-1][4]
             segments = stages[-1][2]
         else:
             caps = selected(self.base)
-        walls = bevel(self.base, caps, self.inset, self.shift, self.individual, segments, options or self.inset_options())
+        walls = preview_bevel(self.base, caps, self.inset, self.shift, self.individual, segments, options or self.inset_options())
         for face in walls:
             face.select_set(False)
         for face in caps:
@@ -1068,6 +1272,8 @@ class MODESTBEVEL_OT_polygon_bevel(BevelViewport, InsetOptions, bpy.types.Operat
         self.set_anchor(self.base, caps)
 
     def step_history(self, context, redo, *, whole_stage=False):
+        if whole_stage and self.remove_adopted_stage(context):
+            return
         self.checkpoint()
         if ((redo and self.history_pos == len(self.history)-1 and not self.next_stages) or
                 (not redo and self.history_pos == 0 and not self.previous_stages)):
@@ -1097,23 +1303,27 @@ class MODESTBEVEL_OT_polygon_bevel(BevelViewport, InsetOptions, bpy.types.Operat
         self.stage_selection.clamp(len(self.previous_stages)+1)
         state = self.history[self.history_pos]
         prefix = getattr(state, 'prefix', None)
-        if prefix is not None and any(a is not b for a,b in zip(prefix,self.previous_stages)):
+        if prefix is not None and (len(prefix) != len(self.previous_stages)
+                                   or any(a is not b for a,b in zip(prefix,self.previous_stages))):
             self.previous_stages = list(prefix)
             self.rebuild_chain_base()
         self.restore_settings(state)
+        if hasattr(state,'stack_selection'):
+            self.stage_selection.cursor, self.stage_selection.anchor = state.stack_selection
         self.stage_selection.clamp(len(self.previous_stages)+1)
         self.sync_walk_mode()
         self.drag = self.handle_drag = self.segment_drag = None
-        if self.has_value:
-            self.preview()
-        else:
-            self.batch = None
-            self.idle_surface()
-            self.handle_center = self.center.copy()
-            self.header()
+        # A selected earlier stage still needs a complete replay when the
+        # newest stage is empty. Use the same rule as an ordinary adjustment.
+        self.refresh_shape()
 
     def finish(self, context, accept):
+        self.modifier_mask.restore()
+        if accept:
+            self.adopt_stack_history(context, force=True)
+        recipe = self.stack_recipe(context) if accept and feature_enabled(context,'stack_history',self) else None
         self.unmask_source()
+        self.subdivision.clear()
         # Materialize the accepted prefix, giving Blender one undo step per stage.
         states = [s[-1] for s in self.previous_stages]
         final = accept and self.has_value
@@ -1125,7 +1335,12 @@ class MODESTBEVEL_OT_polygon_bevel(BevelViewport, InsetOptions, bpy.types.Operat
         if final:
             self.segments = stages[-1][2]
             self.set_options(stages[-1][4])
-            return self.execute(context)
+            result = self.execute(context)
+            if recipe and 'FINISHED' in result:
+                shelf.remember(recipe)
+            return result
+        if recipe:
+            shelf.remember(recipe)
         return {'CANCELLED'}
 
     def walking_scope(self):
@@ -1148,7 +1363,7 @@ class MODESTBEVEL_OT_polygon_bevel(BevelViewport, InsetOptions, bpy.types.Operat
         self.checkpoint()
         self.stage_selection.clamp(len(self.previous_stages)+1)
         if not self.stage_selection.step(1 if event.type=='UP_ARROW' else -1,
-                                         event.shift, len(self.previous_stages)+1):
+                                         getattr(event,self.extend_modifier.lower()), len(self.previous_stages)+1):
             self.action_hint = 'At the first stage' if event.type=='UP_ARROW' else 'At the newest stage'
         self.sync_walk_mode()
         self.numeric_target = None
@@ -1156,10 +1371,7 @@ class MODESTBEVEL_OT_polygon_bevel(BevelViewport, InsetOptions, bpy.types.Operat
         self.refresh_shape()
 
     def sync_walk_mode(self):
-        scope = self.walking_scope()
-        states = [history[-1] for history in self.previous_stages]+[self.settings()]
-        self.walk_cage = bool(scope and scope[0] != scope[1] and states[scope[1]][4][19]=='CAGE'
-                              and len(states[scope[1]][4][10].split(','))==scope[1]-scope[0])
+        self.walk_cage = False
 
     def leave_stage_selection(self):
         if self.stage_selection.active:
@@ -1183,8 +1395,10 @@ class MODESTBEVEL_OT_polygon_bevel(BevelViewport, InsetOptions, bpy.types.Operat
         owner = last if self.walk_cage else len(self.previous_stages)-self.stage_selection.cursor
         state = list(snapshot['effective'][owner])
         options = list(state[4][:len(InsetOptions.__annotations__)])
-        options[10] = ','.join(str(s[2]) for s in reversed(snapshot['effective'][first:last]))
-        options[19] = 'CAGE' if self.walk_cage else 'STAGE'
+        options[Option.JOIN_BANDS] = ','.join(str(s[2]) for s in reversed(snapshot['effective'][first:last]))
+        options[Option.PROFILE_MODE] = 'CAGE' if self.walk_cage else 'STAGE'
+        options[Option.BEND_ANGLE] = sum(s[4][Option.BEND_ANGLE] for s in snapshot['effective'][first:last+1])
+        options[Option.BEND_DIRECTION] = snapshot['effective'][first][4][Option.BEND_DIRECTION]
         state[4] = tuple(options)
         return tuple(state)
 
@@ -1205,12 +1419,10 @@ class MODESTBEVEL_OT_polygon_bevel(BevelViewport, InsetOptions, bpy.types.Operat
     def apply_walk_popup(self, previous, current):
         if previous == current:
             return False
-        if (current[4][19]=='CAGE') != self.walk_cage:
-            self.toggle_walk_cage()
         for name,index in (('inset',0),('shift',1),('segments',2)):
             if previous[index] != current[index]:
                 self.change_chain(self.selection_snapshot(), name, current[index]-previous[index])
-        names = ('cage_smooth','cage_twist','cage_bias','cage_spacing','cage_center','cage_segments') if self.walk_cage else tuple(SPAN_PROPERTIES)
+        names = (*SPAN_PROPERTIES, 'bend_angle', 'bend_direction')
         for name in names:
             index = tuple(InsetOptions.__annotations__).index(name)
             if previous[4][index] != current[4][index]:
@@ -1220,26 +1432,11 @@ class MODESTBEVEL_OT_polygon_bevel(BevelViewport, InsetOptions, bpy.types.Operat
         self.refresh_shape()
         return True
 
-    def toggle_walk_cage(self):
-        first,last = self.stage_selection.bounds(len(self.previous_stages)+1)
-        if first == last:
-            self.action_hint = 'Shift-arrow to select more than one stage for Span Cage'
-            self.header()
-            return
-        self.checkpoint()
-        snapshot = self.selection_snapshot()
-        state = list(snapshot['states'][last])
-        options = list(state[4])
-        self.walk_cage = not self.walk_cage
-        options[19] = 'CAGE' if self.walk_cage else 'STAGE'
-        options[10] = ','.join(str(s[2]) for s in reversed(snapshot['effective'][first:last])) if self.walk_cage else ''
-        state[4] = tuple(options)
-        self.store_selection_state(last, tuple(state))
-        self.refresh_shape()
-        self.checkpoint()
-
     def change_chain(self, gesture, prop, delta, reset=False):
         # Work from the gesture baseline so reversing a drag also reverses clamping.
+        if prop in {'bend_angle', 'bend_direction'}:
+            self.change_chain_bend(gesture, prop, delta, reset)
+            return
         if not delta and not reset:
             self.previous_stages = list(gesture['prefix'])
             self.restore_settings(gesture['states'][-1])
@@ -1264,8 +1461,8 @@ class MODESTBEVEL_OT_polygon_bevel(BevelViewport, InsetOptions, bpy.types.Operat
                 value = default if reset else options[index] + delta
                 field = self.properties.bl_rna.properties[prop]
                 opts[index] = max(field.hard_min, min(field.hard_max, value))
-                opts[10] = ','.join(str(state[2]) for state in reversed(gesture['effective'][scope[0]:scope[1]]))
-                opts[19] = 'CAGE'
+                opts[Option.JOIN_BANDS] = ','.join(str(state[2]) for state in reversed(gesture['effective'][scope[0]:scope[1]]))
+                opts[Option.PROFILE_MODE] = 'CAGE'
             elif prop in {'shift','inset'}:
                 original = inset if prop == 'inset' else shift
                 value = 0 if reset else original + delta
@@ -1275,24 +1472,24 @@ class MODESTBEVEL_OT_polygon_bevel(BevelViewport, InsetOptions, bpy.types.Operat
                     shift = value
             elif prop == 'segments':
                 segments = 1 if reset else max(1, min(MAX_SEGMENTS, effective[2] + delta))
-                opts[16] = ''
-                if opts[19] == 'CAGE':
-                    opts[24] = segments
+                opts[Option.SLICE_COUNTS] = ''
+                if opts[Option.PROFILE_MODE] == 'CAGE':
+                    opts[Option.CAGE_SEGMENTS] = segments
             else:
-                index = {'profile':6, 'twist':7, 'profile_bias':8, 'segment_bias':9, 'mirrored_bias':17}[prop]
+                index = {'profile':Option.PROFILE, 'twist':Option.TWIST, 'profile_bias':Option.PROFILE_BIAS, 'segment_bias':Option.SEGMENT_BIAS, 'mirrored_bias':Option.MIRRORED_BIAS}[prop]
                 limits = {'profile_bias':1, 'segment_bias':2, 'mirrored_bias':2}
                 value = 0 if reset else effective[4][index] + delta
                 if prop in limits:
                     value = max(-limits[prop], min(limits[prop], value))
                 opts[index] = value
-                span_index = {'profile':12,'twist':14,'profile_bias':13,'segment_bias':18,'mirrored_bias':11}[prop]
+                span_index = {'profile':Option.SPAN_PROFILE,'twist':Option.SPAN_TWIST,'profile_bias':Option.SPAN_PROFILE_BIAS,'segment_bias':Option.SPAN_SEGMENT_BIAS,'mirrored_bias':Option.SPAN_BIAS}[prop]
                 opts[span_index] = 0
                 token = RESET_TOKENS[prop]
-                opts[15] = ' '.join(s for s in opts[15].split() if s.split(':')[0] != token)
-                if reset and opts[19] == 'CAGE':
-                    opts[{'profile':20,'twist':25,'profile_bias':23,'segment_bias':21,'mirrored_bias':22}[prop]] = 0
+                opts[Option.STAGE_RESETS] = ' '.join(s for s in opts[Option.STAGE_RESETS].split() if s.split(':')[0] != token)
+                if reset and opts[Option.PROFILE_MODE] == 'CAGE':
+                    opts[{'profile':Option.CAGE_SMOOTH,'twist':Option.CAGE_TWIST,'profile_bias':Option.CAGE_BIAS,'segment_bias':Option.CAGE_SPACING,'mirrored_bias':Option.CAGE_CENTER}[prop]] = 0
             state = (inset, shift, segments, individual, tuple(opts),
-                     bool(inset or shift or opts[7] or (segments > 1 and opts[6])))
+                     bool(inset or shift or opts[Option.TWIST] or (segments > 1 and opts[Option.PROFILE])))
             if i < len(gesture['prefix']):
                 history = gesture['prefix'][i]
                 updated.append([*history, StageCheckpoint(state, tuple(updated))])
@@ -1300,6 +1497,36 @@ class MODESTBEVEL_OT_polygon_bevel(BevelViewport, InsetOptions, bpy.types.Operat
                 self.previous_stages = updated
                 self.inset, self.shift, self.segments = state[:3]
                 self.set_options(opts)
+        self.refresh_shape()
+
+    def change_chain_bend(self, gesture, prop, delta, reset):
+        first, last = gesture.get('selection') or (0, len(gesture['states'])-1)
+        states = gesture['effective']
+        total_length = sum(abs(s[1]) for s in states[first:last+1])
+        total_angle = 0. if reset and prop == 'bend_angle' else sum(s[4][Option.BEND_ANGLE] for s in states[first:last+1])
+        if prop == 'bend_angle' and not reset:
+            total_angle += delta
+        direction = states[first][4][Option.BEND_DIRECTION]
+        if prop == 'bend_direction':
+            direction = 0. if reset else direction+delta
+        if not total_length and prop == 'bend_angle' and not reset:
+            self.action_hint = 'Add extrusion to bend this selection'
+            self.header()
+            return
+        twist = 0.
+        for i in range(first, last+1):
+            state = list(gesture['states'][i])
+            opts = list(states[i][4])
+            previous_angle = opts[Option.BEND_ANGLE]
+            opts[Option.BEND_ANGLE] = total_angle * abs(state[1])/total_length if total_length else 0.
+            opts[Option.BEND_DIRECTION] = direction-twist
+            if prop == 'bend_angle':
+                state[2] = activation_segments(state[2], opts[Option.BEND_ANGLE], previous_angle, reset=reset)
+                if reset:
+                    opts[Option.SLICE_COUNTS] = ''
+            twist += opts[Option.TWIST]
+            state[4] = tuple(opts)
+            self.store_selection_state(i, tuple(state))
         self.refresh_shape()
 
     def end_chain_gesture(self):
@@ -1327,7 +1554,7 @@ class MODESTBEVEL_OT_polygon_bevel(BevelViewport, InsetOptions, bpy.types.Operat
             return {'RUNNING_MODAL'}
         if self.chain_started is None and not walking:
             return None
-        if not walking and (key == 'WINDOW_DEACTIVATE' or (key == self.action_keys['all_stages'] and event.value == 'RELEASE')):
+        if not walking and key == self.action_keys['all_stages'] and event.value == 'RELEASE':
             tap = key == self.action_keys['all_stages'] and not self.chain_used and now-self.chain_started <= interval
             self.end_chain_gesture()
             self.chain_adjustment.cancel()
@@ -1414,18 +1641,20 @@ class MODESTBEVEL_OT_polygon_bevel(BevelViewport, InsetOptions, bpy.types.Operat
             elif prop == 'profile':
                 delta = dx*g['unit']
             else:
-                delta = dx*(radians(.5) if prop in {'twist','cage_twist'} else 1/150)/g['scale']
+                delta = dx*(radians(.5) if prop in {'twist','bend_angle','bend_direction'} else 1/150)/g['scale'] * preferences(context).bevel_sensitivity/100
             if prop not in {'segments','cage_segments'} and snap_state(self.snap_modifier,event)[1]:
                 delta = snapped(context,prop,delta)
             if delta != g['delta']:
                 g['delta'], g['moved'] = delta, True
-                if walking and control_level(context)=='BASIC':
+                if walking and not feature_enabled(context,'stage_selection',self):
                     return {'RUNNING_MODAL'}
                 self.change_chain(g, prop, delta)
             return {'RUNNING_MODAL'}
         prop = self.key_actions.get(key)
         if not g and (press or event.value=='DOUBLE_CLICK') and (
-                key in {'LEFTMOUSE','RIGHTMOUSE'} or prop in SPAN_PROPERTIES):
+                key in {'LEFTMOUSE','RIGHTMOUSE'} or prop in SPAN_PROPERTIES or prop in {'bend_angle','bend_direction'}):
+            if event.ctrl:
+                return None
             if event.alt or event.oskey:
                 return {'PASS_THROUGH'}
             self.chain_used = True
@@ -1517,6 +1746,9 @@ class MODESTBEVEL_OT_polygon_bevel(BevelViewport, InsetOptions, bpy.types.Operat
                 context.edit_object.data != self.mesh or context.area != self.area):
             self.cleanup()
             return {'CANCELLED'}
+        history = self.stack_history_input(context,event)
+        if history is not None:
+            return history
         key = event.type
         press = event.value == 'PRESS'
         numeric = bevel_numbers.handle(self, context, event)
@@ -1548,6 +1780,8 @@ class MODESTBEVEL_OT_polygon_bevel(BevelViewport, InsetOptions, bpy.types.Operat
             elif press:
                 self.clear_apply_timer()
         snap_event, snap = snap_state(self.snap_modifier, event)
+        if snap_event and not snap:
+            self.release_snap(event)
         axis = getattr(self, 'axis', None)
         if axis and preferences(context).polygon_bevel_drag_direction=='GIZMO':
             self.axis = axis = None
@@ -1569,24 +1803,16 @@ class MODESTBEVEL_OT_polygon_bevel(BevelViewport, InsetOptions, bpy.types.Operat
             self.await_axis_press = True
             self.header()
             return {'PASS_THROUGH'}
-        level = control_level(context)
-        if key == 'WINDOW_DEACTIVATE' and self.chain_started is None:
-            self.clear_apply_timer()
-            self.drag = self.segment_drag = self.handle_drag = self.held_adjustment = None
-            self.adjustment.cancel()
-            self.last_click = self.click_origin = None
-            self.await_axis_press = True
-            self.checkpoint()
-            self.header()
+        if key == 'WINDOW_DEACTIVATE':
+            self.pause_interaction(context)
             return {'RUNNING_MODAL'}
-        if level != 'BASIC' and press and key in {'UP_ARROW','DOWN_ARROW'} and not event.is_repeat:
+        if key == 'Z' and event.ctrl and not event.alt:
+            if press:
+                self.pause_interaction(context)
+                self.step_history(context, event.shift)
+            return {'RUNNING_MODAL'}
+        if feature_enabled(context,'stage_selection',self) and press and key in {'UP_ARROW','DOWN_ARROW'} and not event.is_repeat:
             self.walk_stages(event)
-            return {'RUNNING_MODAL'}
-        if self.stage_selection.active and press and not event.is_repeat and key == self.action_keys['profile_mode'] and not (event.ctrl or event.alt or event.shift or event.oskey):
-            if level == 'PRO':
-                self.toggle_walk_cage()
-            return {'RUNNING_MODAL'}
-        if self.stage_selection.active and level=='BASIC' and key in self.key_actions:
             return {'RUNNING_MODAL'}
         if self.stage_selection.active and press and key in {'X','Y'} and not (event.ctrl or event.alt or event.oskey):
             bevel_numbers.begin(self, context, 'inset' if key=='X' else 'shift', chain=True)
@@ -1598,7 +1824,7 @@ class MODESTBEVEL_OT_polygon_bevel(BevelViewport, InsetOptions, bpy.types.Operat
             self.refresh_shape()
             self.checkpoint()
             return {'RUNNING_MODAL'}
-        if ((level == 'PRO' and key == self.action_keys['all_stages']) or
+        if ((feature_enabled(context,'all_stages',self) and key == self.action_keys['all_stages']) or
                 self.chain_started is not None or self.stage_selection.active):
             result = self.chain_input(context,event)
             if result is not None:
@@ -1636,25 +1862,15 @@ class MODESTBEVEL_OT_polygon_bevel(BevelViewport, InsetOptions, bpy.types.Operat
                 return {'RUNNING_MODAL'}
         if press and key not in self.key_actions:
             self.adjustment.forget_tap()
-        if level == 'PRO' and key == self.action_keys['profile_mode'] and not (event.ctrl or event.alt or event.shift or event.oskey):
-            if press and not event.is_repeat:
-                self.checkpoint()
-                self.drag = self.segment_drag = self.handle_drag = None
-                if self.join_bands:
-                    self.profile_mode = 'STAGE' if self.in_cage() else 'CAGE'
-                    self.refresh_shape()
-                    self.checkpoint()
-                else:
-                    self.action_hint = 'Press ↑ to include another stage'
-                    self.header()
-            return {'RUNNING_MODAL'}
-        if level != 'BASIC' and (not self.in_cage() or level == 'PRO') and press and key in self.key_actions and self.key_actions[key] != 'profile_mode' and not (event.ctrl or event.alt or event.oskey):
+        if press and key in self.key_actions and not (event.ctrl or event.alt or event.oskey):
             self.checkpoint()
             self.drag = self.segment_drag = self.handle_drag = None
             now = monotonic()
             prop = self.adjusted_property(key)
             if self.adjustment.begin(event, now, context.preferences.inputs.mouse_double_click_time / 1000):
                 setattr(self, prop, 0)
+                if prop == 'bend_angle':
+                    self.segments = 1
                 if self.join_bands:
                     action = self.key_actions[key]
                     for name in (action, SPAN_PROPERTIES[action], CAGE_ACTIONS[action]):
@@ -1676,24 +1892,25 @@ class MODESTBEVEL_OT_polygon_bevel(BevelViewport, InsetOptions, bpy.types.Operat
             if self.in_cage():
                 if action == 'profile_bias' and not self.cage_smooth:
                     self.action_hint = 'Increase Cage Smoothing to see Smoothing Bias'
-            elif action != 'twist' and all(s[2] < 2 for s in states):
+            elif action not in {'twist','bend_angle','bend_direction'} and all(s[2] < 2 for s in states):
                 self.action_hint = 'Add segments with RMB drag to see this adjustment'
-            elif action == 'mirrored_bias' and all(s[2] < 2 or (s[2] == 2 and not s[4][9]) for s in states):
+            elif action == 'mirrored_bias' and all(s[2] < 2 or (s[2] == 2 and not s[4][Option.SEGMENT_BIAS]) for s in states):
                 self.action_hint = 'Middle ring is centered - add a segment or adjust Segment Spacing'
-            elif action == 'profile_bias' and all(not s[4][6] for s in states):
+            elif action == 'profile_bias' and all(not s[4][Option.PROFILE] for s in states):
                 self.action_hint = 'Add Profile Amount to see Profile Bias'
             elif action in {'segment_bias','mirrored_bias'} and all(not s[-1] for s in states):
                 self.action_hint = 'Adjust inset or extrusion to see ring spacing'
             if self.action_hint:
                 self.header()
-            if action == 'twist':
-                scale = radians(.5) / context.preferences.system.ui_scale
+            sensitivity = preferences(context).bevel_sensitivity/100
+            if action in {'twist','bend_angle','bend_direction'}:
+                scale = radians(.5) * sensitivity / context.preferences.system.ui_scale
             elif self.in_cage() or action in {'segment_bias','mirrored_bias'} or (self.join_bands and action == 'profile_bias'):
-                scale = 1 / (150 * context.preferences.system.ui_scale)
+                scale = sensitivity / (150 * context.preferences.system.ui_scale)
             elif self.key_actions[key] == 'profile':
                 scale = self.local_units_per_pixel(context) if self.join_bands or self.segments > 1 else 0
             else:
-                scale = 1 / (150 * context.preferences.system.ui_scale) if self.segments > 1 else 0
+                scale = sensitivity / (150 * context.preferences.system.ui_scale) if self.segments > 1 else 0
             self.held_adjustment = (key, getattr(self, prop), scale)
             return {'RUNNING_MODAL'}
         if press:
@@ -1706,10 +1923,6 @@ class MODESTBEVEL_OT_polygon_bevel(BevelViewport, InsetOptions, bpy.types.Operat
                 self.drag = self.segment_drag = self.handle_drag = None
                 bpy.ops.mesh.modestbevel_polygon_bevel_settings('INVOKE_DEFAULT')
                 return {'RUNNING_MODAL'}
-        if key == 'Z' and event.ctrl and not event.alt:
-            if press:
-                self.step_history(context, event.shift)
-            return {'RUNNING_MODAL'}
         if press and key == 'ESC':
             return self.finish(context, False)
         if key == 'RIGHTMOUSE' and press and not (event.alt or event.ctrl or event.shift):
@@ -1725,7 +1938,7 @@ class MODESTBEVEL_OT_polygon_bevel(BevelViewport, InsetOptions, bpy.types.Operat
             if key in {'MOUSEMOVE', 'RIGHTMOUSE'}:
                 dx, dy = event.mouse_x - x, event.mouse_y - y
                 self.segment_moved |= max(abs(dx), abs(dy)) >= context.preferences.inputs.drag_threshold_mouse
-                if (self.in_cage() and level!='PRO') or (self.join_bands and level=='BASIC'):
+                if self.join_bands and not feature_enabled(context,'stage_selection',self):
                     if key == 'RIGHTMOUSE' and event.value == 'RELEASE':
                         self.segment_drag = None
                         if not self.segment_moved:
@@ -1777,7 +1990,7 @@ class MODESTBEVEL_OT_polygon_bevel(BevelViewport, InsetOptions, bpy.types.Operat
             return self.finish(context, True)
         if press and key in {'RET', 'NUMPAD_ENTER'}:
             return self.finish(context, True)
-        fresh = key == 'LEFTMOUSE' and event.shift and not event.alt
+        fresh = key == 'LEFTMOUSE' and getattr(event,self.fresh_modifier.lower()) and not event.alt
         repeat_key = key == 'R' and not (event.ctrl or event.alt or event.shift or event.oskey or event.is_repeat)
         if press and (repeat_key or fresh):
             self.leave_stage_selection()
@@ -1797,12 +2010,15 @@ class MODESTBEVEL_OT_polygon_bevel(BevelViewport, InsetOptions, bpy.types.Operat
                 self.span_segment_bias = self.span_bias = self.span_profile = self.span_profile_bias = self.span_twist = 0
                 self.stage_resets = ''
                 self.slice_counts = ''
-                self.history = [(0.0, 0.0, 1, self.individual, self.inset_options(), False)]
+                empty_options = list(self.inset_options())
+                empty_options[Option.BEND_ANGLE] = 0.
+                self.history = [(0.0, 0.0, 1, self.individual, tuple(empty_options), False)]
                 self.history_pos = 0
             self.drag = None
             self.handle_drag = None
             if fresh:
                 self.inset = self.shift = 0
+                self.bend_angle = self.bend_activation_angle = 0
                 self.segments = 1
                 self.profile = self.twist = 0
                 self.profile_bias = self.segment_bias = self.mirrored_bias = 0
@@ -1884,6 +2100,7 @@ class MODESTBEVEL_OT_polygon_bevel(BevelViewport, InsetOptions, bpy.types.Operat
                 elif event.value == 'RELEASE' and self.drag:
                     origin = getattr(self, 'click_origin', None)
                     _, _, inset, shift, _ = self.drag
+                    inset,shift = getattr(self,'drag_initial',(inset,shift))
                     prop = 'inset' if inset != self.inset else 'shift'
                     before = inset if prop == 'inset' else shift
                     after = getattr(self, prop)
@@ -1951,10 +2168,25 @@ class MODESTBEVEL_OT_polygon_bevel(BevelViewport, InsetOptions, bpy.types.Operat
                 self.refresh_shape()
         return {'RUNNING_MODAL'}
 
+    def release_snap(self, event):
+        """Keep the displayed result when snapping ends; continue from here."""
+        g = self.chain_gesture
+        if g and g['moved'] and g['prop'] not in {'segments','cage_segments'}:
+            g.update(self.selection_snapshot())
+            g['x'], g['y'], g['delta'] = event.mouse_x, event.mouse_y, 0
+            self.chain_adjustment.rebase(event)
+        held = getattr(self,'held_adjustment',None)
+        if held:
+            key,_,scale = held
+            self.held_adjustment = key,getattr(self,self.adjusted_property(key)),scale
+            self.adjustment.rebase(event)
+        if self.drag:
+            self.drag = event.mouse_x,event.mouse_y,self.inset,self.shift,self.drag[4]
+
     def adjusted_property(self,key):
         if self.in_cage():
             return CAGE_ACTIONS[self.key_actions[key]]
-        if self.join_bands:
+        if self.join_bands and self.key_actions[key] in SPAN_PROPERTIES:
             return SPAN_PROPERTIES[self.key_actions[key]]
         return self.key_actions[key]
 
@@ -1990,15 +2222,16 @@ class MODESTBEVEL_OT_polygon_bevel(BevelViewport, InsetOptions, bpy.types.Operat
         if unit:
             self.inset_sensitivity = preferences(context).polygon_bevel_inset_sensitivity / 100
             self.drag = (event.mouse_x, event.mouse_y, self.inset, self.shift, unit)
+            self.drag_initial = self.inset,self.shift
 
 
-class MODESTBEVEL_OT_polygon_bevel_settings(InsetOptions, bpy.types.Operator):
+class MODESTBEVEL_OT_polygon_bevel_settings(OperationSections, InsetOptions, bpy.types.Operator):
     bl_idname = 'mesh.modestbevel_polygon_bevel_settings'
     bl_label = 'Modo Polygon Bevel'
     bl_options = {'INTERNAL'}
 
     inset: FloatProperty(name='Inset', subtype='DISTANCE', unit='LENGTH', precision=4)
-    shift: FloatProperty(name='Shift', subtype='DISTANCE', unit='LENGTH', precision=4)
+    shift: FloatProperty(name='Extrusion', subtype='DISTANCE', unit='LENGTH', precision=4)
     segments: IntProperty(name='Segments', default=1, min=1, max=MAX_SEGMENTS)
     individual: BoolProperty(name='Individual Faces')
 
@@ -2006,15 +2239,18 @@ class MODESTBEVEL_OT_polygon_bevel_settings(InsetOptions, bpy.types.Operator):
         session = getattr(self, 'session', None)
         if session is None or _sessions.get(self.mesh_key) is not session:
             return False
+        layout_changed = self.layout_changed()
         self.wall_material = min(self.wall_material, len(session.obj.material_slots)-1)
+        if not session.stage_selection.active:
+            self.segments = activation_segments(self.segments, self.bend_angle, session.bend_angle)
         state = (self.inset, self.shift, self.segments, self.individual, self.inset_options(),
                  self.has_shape())
         if session.stage_selection.active:
             changed = session.apply_walk_popup(self.walk_previous, state)
             self.walk_previous = state
-            return changed
+            return changed or layout_changed
         if session.settings() == state:
-            return False
+            return layout_changed
         session.restore_settings(state)
         if session.has_value:
             session.preview()
@@ -2038,106 +2274,50 @@ class MODESTBEVEL_OT_polygon_bevel_settings(InsetOptions, bpy.types.Operator):
         self.walk_previous = (self.inset, self.shift, self.segments, self.individual,
                               self.inset_options(), self.has_shape())
         self.session = session
+        self.remember_layout()
         session.popup_open = True
         return context.window_manager.invoke_popup(self, width=330)
 
     def draw(self, context):
-        self.layout.label(text='Modo Polygon Bevel')
-        self.layout.prop(preferences(context),'polygon_bevel_drag_direction')
-        col = self.layout.column()
-        col.use_property_split = True
-        level = control_level(context)
-        if self.session.stage_selection.active:
+        layout = self.layout
+        layout.label(text='Modo Polygon Bevel')
+        walking = self.session.stage_selection.active
+        if walking:
             first,last = self.session.walking_scope()
-            col.label(text=f'Selected stages {first+1}–{last+1}')
-            col.label(text='Changes apply equally to selected stages')
-            if first != last and level == 'PRO':
-                col.prop(self,'profile_mode', expand=True)
-            names = ('cage_segments','cage_smooth','cage_bias','cage_spacing','cage_center','cage_twist') if self.profile_mode=='CAGE' else ('segments','profile','profile_bias','segment_bias','mirrored_bias','twist')
-            for name in ('inset','shift',*names,'individual'):
-                col.prop(self,name)
-            self.draw_inset_options(context)
-            self.draw_view_preferences(context)
-            draw_level(self.layout,context)
-            return
-        if self.join_bands and level != 'BASIC':
-            col.label(text=f'Span: {1+len(self.join_bands.split(","))} stages')
-            if level == 'PRO':
-                col.prop(self,'profile_mode', expand=True)
-            if self.in_cage() and level == 'PRO':
-                for name in ('cage_smooth','cage_bias','cage_spacing','cage_center'):
-                    col.prop(self,name,slider=True)
-                col.prop(self,'cage_segments')
-                col.prop(self,'cage_twist')
-            elif not self.in_cage():
-                col.prop(self,'span_profile')
-                col.prop(self,'span_profile_bias',slider=True)
-                col.prop(self,'span_segment_bias',slider=True)
-                col.prop(self,'span_bias',slider=True)
-                col.prop(self,'span_twist')
-        for name in ('inset', 'shift', 'segments', 'individual'):
-            if name != 'segments' or not self.in_cage():
-                col.prop(self, name)
-        if level != 'BASIC' and not self.join_bands:
+            layout.label(text=f'Selected stages {first+1}–{last+1}')
+        col = layout.column()
+        col.use_property_split = True
+        for name in ('inset','shift','segments','individual'):
+            col.prop(self,name)
+        has_rings = any(n>1 for n in self.session.selected_counts()) if walking else self.segments>1
+        if feature_enabled(context,'profile',self.session):
             row = col.row()
-            row.enabled = self.segments > 1
-            row.prop(self, 'profile')
-            for name in ('profile_bias', 'segment_bias', 'mirrored_bias'):
-                row = col.row()
-                row.enabled = name != 'profile_bias' or self.segments > 1
-                row.prop(self, name, slider=True)
-            if self.segments == 1:
-                col.label(text='Add segments to see profile and spacing.')
-            col.prop(self, 'twist')
-        if level != 'BASIC':
-            self.draw_inset_options(context)
-        self.draw_view_preferences(context)
-        hint = ''
-        if self.in_cage() and level != 'PRO':
-            hint = 'Span Cage active · Pro'
-        elif level == 'BASIC':
-            names = ('profile','twist','profile_bias','segment_bias','mirrored_bias','use_even_offset','use_relative_offset','use_edge_rail','use_interpolate','use_boundary','wall_material')
-            fields = self.properties.bl_rna.properties
-            active = [fields[n].name for n in names if getattr(self,n) != fields[n].default]
-            if self.join_bands:
-                active.insert(0,'Span')
-            if active:
-                hint = ', '.join(active) + ' · Standard'
-        draw_level(self.layout,context,hint)
-
-    def draw_inset_options(self, context):
-        box = self.layout.box()
-        box.label(text='Inset Options')
-        box.prop(self, 'use_even_offset')
-        box.prop(self, 'use_relative_offset')
-        group = box.column()
-        group.enabled = not self.individual
-        group.prop(self, 'use_boundary')
-        group.prop(self, 'use_edge_rail')
-        box.prop(self, 'use_interpolate')
-        if context.edit_object.material_slots:
-            box.prop(self, 'wall_material')
+            row.enabled = has_rings
+            row.prop(self,'profile')
+            body = operation_section(layout,self,'show_profile_options','Profile & Spacing')
+            if body is not None:
+                body.enabled = has_rings
+                for name in ('profile_bias','segment_bias','mirrored_bias'):
+                    body.prop(self,name,slider=True)
+        if feature_enabled(context,'twist',self.session):
+            col.prop(self,'twist')
+        if feature_enabled(context,'bend',self.session):
+            col.prop(self,'bend_angle')
+            col.prop(self,'bend_direction')
+        body = operation_section(layout,self,'show_geometry_options','Geometry Options')
+        if body is not None:
+            body.prop(self,'use_even_offset')
+            body.prop(self,'use_relative_offset')
+            group = body.column()
+            group.enabled = not self.individual
+            group.prop(self,'use_boundary')
+            group.prop(self,'use_edge_rail')
+            body.prop(self,'use_interpolate')
+        body = operation_section(layout,self,'show_surface_options','Surface')
+        if body is not None:
+            body.prop(self,'wall_material')
             if 0 <= self.wall_material < len(context.edit_object.material_slots):
-                box.label(text=context.edit_object.material_slots[self.wall_material].name or 'Empty slot')
-
-    def draw_view_preferences(self, context):
-        prefs = preferences(context)
-        box = self.layout.box()
-        box.label(text='Tool Preferences')
-        box.prop(prefs, 'bevel_cursor_value')
-        if prefs.bevel_controls == 'BASIC':
-            return
-        row = box.row()
-        row.enabled = prefs.polygon_bevel_drag_direction=='MODO'
-        row.prop(prefs, 'polygon_bevel_direction_lock', text='Direction Lock on Next B')
-        box.prop(prefs, 'polygon_bevel_inset_sensitivity')
-        box.prop(prefs, 'polygon_bevel_hidden_opacity')
-        box.prop(prefs, 'polygon_bevel_span_color')
-        box.prop(prefs, 'polygon_bevel_active_stage_color')
-        box.prop(prefs, 'polygon_bevel_use_blender_width')
-        row = box.row()
-        row.enabled = not prefs.polygon_bevel_use_blender_width
-        row.prop(prefs, 'polygon_bevel_line_width')
+                body.label(text=context.edit_object.material_slots[self.wall_material].name or 'Empty slot')
 
     def execute(self, context):
         if _sessions.get(self.mesh_key) is self.session:

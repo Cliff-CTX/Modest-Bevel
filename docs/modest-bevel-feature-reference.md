@@ -88,20 +88,16 @@ including earlier contributions. Double-RMB sets each selected stage to one
 segment. These resets also make span selection useful for clearing a run of
 previous shaping. Undo restores a reset as one edit.
 
-### Selected spans, Span Cage mode
+### Bend across a selected run
 
-With multiple stages selected, V switches between Per Stage and Span Cage.
-The stage joins become a control cage for a continuous flowing shape across
-the selected span. This supports shaping a multi-stage extrusion as a whole.
+V adjusts Bend Angle; Z adjusts Bend Direction. The total turn is distributed
+by extrusion length to make one continuous arc. Later stages follow the turned
+cap. Both controls support tap/hold, numbers, snapping and double-tap reset.
+First bend raises one-segment stages to 8; double-V resets angle and segments
+to 1 in the affected scope. Space extends bending to the whole chain.
 
-D controls cage smoothing. F biases smoothing toward an end. S redistributes
-samples along the span. C gathers samples toward the middle or both ends.
-T twists across the cage. RMB changes resolution per stage, initially one.
-Switching back recovers the Per Stage settings and segment counts.
-Explicit span-wide resets clear the targeted property across both modes.
-
-Cage shaping expects continuous quad walls. Unsupported wall arrangements
-produce a notification.
+Span Cage was frozen on 2026-12-09. Its source and former integration are
+archived under `freezer/span-cage/`, outside the installable extension.
 
 ### Temporary All Stages adjustment
 
@@ -180,6 +176,10 @@ Modal shape bindings are shared by action. Reassigning Profile changes its key
 wherever Profile is supported. Its hold behavior and double-tap reset move
 together. Occupied action bindings swap.
 Ctrl snaps applicable adjustments. The snap modifier can be changed.
+Releasing it retains the snapped result and re-anchors continued mouse movement
+there. The adjustment key/button and snap modifier can be released in either
+order. This also applies to selected stages and All Stages, without introducing
+another Undo step or shortening the original mouse-stroke reset baseline.
 
 A small value label follows the cursor during adjustment and stays inside the
 viewport boundaries. One preference controls it for all three tools, and the
@@ -190,9 +190,59 @@ Hidden cap outlines stay orange. Other occluded bevel lines have configurable
 opacity, default 40%, and configurable line thickness or Blender's line width.
 These preview effects operate while the tool is active.
 
+Preview lines use Blender's built-in polyline shader, explicitly following the
+Edit Mode Smooth Wires preference. Native-style projection depth separation
+improves readability against their own faces while retaining visible/hidden
+colors, opacity, thickness and stage highlights. Line drawing does not write
+depth and restores the viewport projection after each pass.
+
+Surface shading follows the viewport MatCap (including perspective sampling and
+the specular toggle), or its Studio light preset and world rotation. Flat shading
+and material, object and single display colors are also supported. Surface Tint
+and Brightness remain independent artistic controls. Preview shading stays linear
+and lets Blender perform display conversion. Native screen-space cavity, shadows,
+random/attribute/texture colors are not reproduced. The raw control-mesh preview
+does not reproduce custom split normals.
+Clean Overlap Preview uses a model-relative separation projected through the
+current camera, rather than a fixed depth-buffer offset. This prevents the
+cleanup pass exposing separate rear faces as dark fringes when zoomed out.
+
+Modifier Preview (beta), under Appearance → Polygon Surface, evaluates the
+whole temporary mesh with supported native modifiers, retaining the
+editable cage and generated stage lines. Solid reference views also show this
+result. Native corner normals, creases, modifier settings and Simplify are used;
+the actual source mesh and modifier remain untouched. Existing smooth/flat face
+shading is respected.
+
+Preview Level Limit defaults to 3; it only limits the temporary preview. The
+applied result uses the original modifier's levels. On Morris's captured 240-face
+mesh, a roughly 15,600-face level-3 preview took about 43–45 ms per update;
+matching its level-5 modifier produced roughly 250,000 faces and took about
+0.5 seconds before readback optimization. These are fixture measurements, not
+general performance guarantees.
+
+The beta supports visible Edit Mode stacks of Subdivision, Mirror, Solidify,
+Array, Weighted Normal, Normal Edit, Simple Deform, Lattice, Armature, Shrinkwrap
+and verified shading-only Geometry Nodes on an unshared mesh. Supported modifiers
+run in their original order. Unsupported stacks or dependencies use a consistent
+base-mesh preview with a status-bar notification. Controls remain on the source
+cage. See the bundled Manual for per-modifier options and fallback conditions.
+Excessively dense previews also fall back rather than allocating unbounded
+geometry. Temporary evaluation IDs are removed before save, native Undo
+boundaries, external UI handoff and cleanup; file-save and Preview/Apply
+equivalence are covered by the focused `tests/check_*preview.py` checks.
+Parented source/reference transforms preserve affine shear. Saving while the tool
+is paused over another editor keeps the cached display without reevaluating
+modifiers or recreating temporary data; return to the viewport to resume.
+
 Frame All and Frame Selected follow the user's Blender keymap and keep the tool
 active. Polygon framing uses the source mesh for its bounds.
 Orbit/navigation remains available.
+Held mouse or shaping-key adjustments continue across neighboring editors until
+the initiating button/key is released. That release ends the adjustment and keeps
+the bevel live. Subsequent idle input belongs to the editor under the pointer;
+tap-latched shaping controls do not retain outside input. Window deactivation
+still pauses safely. The pointer is not warped or grabbed for the whole session.
 Arbitrary external pies and commands during bevel are still under discussion.
 
 Short header notifications explain ineffective adjustments, such as requesting
@@ -216,6 +266,120 @@ These items are proposals.
   Determine how rings and subsequent stages follow the transformed cap.
 - Profile easing for distributing bend and transforms along the stage.
   Linear, ease-in, ease-out and ease-in/out are initial workshop examples.
-- Preference disclosure levels, provisionally Basic, Extended and Pro.
+- Persistent stack favourites and optional selection-relative recipe scaling. Source-selection replacement is also an experiment to workshop.
 - Revisit and edit an individual earlier stage while later stages follow.
 - Additional wall UV-generation options.
+
+## Global feature sections (2026-12-09)
+
+Basic / Standard / Pro were replaced by independent feature switches. Each
+feature has a checkbox in its closed preference header and contains its own
+shortcuts. Profile & Spacing, Twist, Bend, Support Edge, Stage Selection and All
+Stages were initially enabled during development; the 0.3.0 handoff beta
+defaults all optional features, including Stack History, off for fresh installs. Disabling a feature preserves its stored
+geometry/settings, removes its bindings on the next bevel and hides its live
+operation controls. Unused keys follow the existing apply-and-pass-through
+policy so outside modeling commands cannot corrupt provisional geometry.
+
+Core Bevel remains available and contains per-tool enable/default settings,
+launch and lifecycle bindings, global continuous-drag sensitivity, inset's
+additional sensitivity, and increment snapping. Segment counts remain discrete.
+Distance/angle snap increments of zero use the native grid/rotation increments;
+bias and native bevel profile use the shared factor increment. Native vertex and
+edge profile defaults live in Profile & Spacing. Appearance has its own Gizmo
+checkbox; selection highlight colors live with Stage Selection. Appearance
+changes redraw live; feature switches and bindings are read on next invocation.
+Stack History now contains its enable checkbox and configurable browse modifier.
+
+
+## Session stack recipes (2026-12-09)
+
+Implemented the workshop's six-recipe shelf for Polygon Bevel only. Completed
+stacks save effective stage settings with selected-span bookkeeping resolved
+once. No BMesh, source selection or Blender datablock is retained by the shelf.
+Distances are scene-scaled and converted on recall. Explicit wall materials
+travel by name; only existing destination slots are used, with inheritance and
+an unobtrusive notification when no match exists.
+
+Shift-wheel down goes into newest-to-oldest history; up returns toward Current.
+Current is separate from the six saved entries and there is no wrap. Browsing
+snapshots the full working adjustment history, stage cursor/anchor, redo stages,
+stroke reset data and numeric target. Returning or Esc restores these. A recall
+starts at its latest stage. All preview/apply geometry uses existing native
+bevel and shaping replay, including subdivision preview.
+
+An actual edit adopts the recipe, saves displaced nonempty Current, and grafts
+an adoption checkpoint after Current's existing adjustment history. Normal edit
+checkpoints then follow it. Prefix length as well as identity is compared when
+restoring stages: adoption may switch between different stage counts. Backspace
+remains a stage deletion, with a reversible checkpoint across adoption. Applying
+a historical preview without editing performs the same adoption before applying.
+Ctrl-Z/Redo during browsing first restores Current and acts on it in one press.
+Shelf entries are independent of geometry Undo; repeats deduplicate and move to
+newest; entry seven drops the oldest. Cancelled operations do not save recipes,
+although a displaced Current already saved through adoption remains available.
+
+Only idle, exact-modifier wheel events in the owning viewport browse. Gestures,
+latched shaping, typing, popup UI, All Stages holds, other editors and unmodified
+wheel keep their existing routing. Edge/Vertex wheel behavior is unchanged.
+The header always identifies history position; the existing value bubble also
+shows it when enabled. Global preferences/feature switches are never recalled.
+
+Validation: recipe capacity/deduplication, units and material names; GUI replay
+with 1–3 stages, full Current restoration, adoption Undo/Redo, Backspace,
+modifier remapping, busy-state exclusion, disabled shape controls, missing
+materials, Preview/Apply geometry equivalence and native mesh Undo. Existing
+stage Undo, preferences, UI handoff and subdivision save/cleanup checks passed.
+On the copied 240-face fixture, 18 wheel steps measured median 10.43 ms for cage
+preview and 60.35 ms with subdivision capped at 3 (max 12.27 / 100.71 ms).
+These CPU timings include preview rebuild, not an interactive frame-rate claim.
+
+
+## Review fixes (2026-12-09)
+
+Global drag sensitivity is applied once to distance-based Profile adjustments,
+matching selected-stage and All Stages scaling. GUI regressions cover 50%, 100%
+and 200% in Polygon, selected spans, All Stages, Edge and Vertex.
+
+Feature switches, the Stack History toggle and browse modifier are captured
+with shared bindings at invocation. Active handlers, headers, live settings and
+numeric eligibility all use that snapshot. Appearance continues to redraw live.
+Preferences changes affect the next bevel and preserve the current operation.
+
+On UI re-entry, a changed object matrix rebuilds Polygon's world-space prefix
+and current-stage batches without touching geometry settings or adjustment Undo.
+An unchanged raw preview keeps its cache. Native live Edge/Vertex geometry
+continues to follow the object transform normally.
+
+StageOptions defines named fields in the existing 28-slot tuple layout. The
+RNA field order is asserted against it, old histories receive missing defaults,
+and mutable replay lists use named Option indices. Bend activation uses one
+policy for normal adjustments, selected/all-stage runs and numeric popups:
+first nonzero bend supplies eight segments when starting at one; later manual
+segment reductions remain possible; angle reset restores one segment.
+
+
+## Grouped gizmos (2026-12-09)
+
+Implemented the workshop grouping: Profile amount+bias, Spacing+Center Bias+
+Segments, Bend Angle+Direction, Twist, and the existing Bevel pair. Related
+keys reveal the same screen-space group and highlight the active action.
+Native Edge/Vertex show only their supported Profile/Segments controls; Edge
+support rejoins the amount/support pair on vertical RMB drag.
+
+A click on a sibling routes through the existing canonical action and gesture
+adapter. The mouse release maps to that action's release; the old held key's
+release is ignored once so it cannot interrupt the replacement adjustment.
+Count controls never interpret a plain click as RMB Apply. Selected-stage and
+All Stages scope are retained and checkpoints use the existing adjustment Undo.
+Rings remain horizontal-drag controls. A group anchor stays fixed in local
+space through adjustments and same-group switches, while camera projection
+and object transforms still update it. Controls use the same paths/markers for
+drawing and picking, with native polyline AA and shared gizmo appearance.
+
+Drawing never copies/evaluates the mesh. Stage/history indicators stay in their
+existing roles. Numeric input, popups and the master gizmo checkbox control
+visibility. Cleanup, UI handoff and focus loss release mouse-action bridging.
+Disposable GUI checks cover actual draw callbacks, every group, picking,
+latched/held lifetime, sibling switches, Undo/Redo, selected/all-stage scope,
+count click/drag, remapping, native Edge/Vertex and cross-editor mouse release.

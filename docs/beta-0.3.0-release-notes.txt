@@ -1,0 +1,36 @@
+MODEST BEVEL 0.3.0 - HANDOFF BETA
+
+Requires Blender 5.2.3 or newer.
+Checked with clean Blender 5.2.3 LTS and 5.3.1 configurations.
+
+Fresh installs start with optional feature sections unchecked. Core Polygon,
+Edge and Vertex Bevel, B launch, the gizmo and navigation remain ready to use.
+Enable features in Preferences > Add-ons > Modest Bevel. Existing explicitly
+saved preferences keep their values.
+
+Highlights since 0.2.0:
+- Global feature sections replace Basic / Standard / Pro levels.
+- Bend angle and direction, including continuous selected-run bending.
+- Six-entry polygon Stack History with live modifier-wheel browsing and Undo.
+- Native subdivision preview with a separate preview-level limit.
+- Cleaner overlap shading, native polyline antialiasing and configurable looks.
+- Held drags continue over neighboring editors; idle editor access stays free.
+- Snapped values stick on release and mouse adjustment continues smoothly.
+- More reliable stage selection, adjustment Undo and preview cleanup.
+- Fixed double-applied Profile sensitivity and stale transformed previews.
+- Feature switches and bindings consistently change on the next bevel.
+
+The ZIP includes Modest-Bevel-Manual.txt. A separate copy accompanies the ZIP.
+Use Install from Disk for this beta, including when updating from 0.2.0.
+The older updater's file allowlist does not recognize the new text manual.
+No GitHub access is required for manual installation. Repository auto-updates
+require access to the private repository.
+
+Known scope:
+- Polygon subdivision preview supports subdivision-only stacks on single-user
+  meshes; unsupported stacks use the control-cage preview.
+- Stack History lasts for the Blender session and is opt-in.
+- Restore Stack is a parked workshop idea, not part of this beta.
+
+For feedback: Blender version, selection mode, enabled feature sections,
+reproduction steps, and preferably a video or small test mesh.

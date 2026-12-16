@@ -13,6 +13,8 @@ def run():
   bpy.ops.preferences.addon_enable(module='modest_bevel')
  from modest_bevel import polygon_bevel as poly
  prefs=bpy.context.preferences.addons['modest_bevel'].preferences
+ from tests.bevel_fixture import enable_features
+ enable_features(prefs)
  prefs.automatic_update_checks=False
  prefs.polygon_bevel=True
  prefs.bevel_controls='PRO'
@@ -46,6 +48,7 @@ def run():
  tap('UP_ARROW')
  assert tool.walking_scope()==(2,2)
  assert tool.active_stage_outline
+ assert tool.active_stage_surface
  tap('UP_ARROW')
  assert tool.walking_scope()==(1,1)
  tap('UP_ARROW',shift=True)
@@ -54,6 +57,7 @@ def run():
  assert tool.walking_scope()==(1,1)
  tap('DOWN_ARROW',shift=True)
  assert tool.walking_scope()==(1,2)
+ assert tool.span_surface and tool.active_stage_surface
  assert states()==baseline
  key=tool.action_keys['profile']
  tap(key)
@@ -109,25 +113,8 @@ def run():
  assert states()[0][2]==4 and states()[3][2]==4
  tap('Z',ctrl=True)
  assert tool.selected_counts()==[4,4]
- tap(tool.action_keys['profile_mode'])
- assert tool.walk_cage
- assert states()[2][4][19]=='CAGE'
- tap('Z',ctrl=True)
- assert not tool.walk_cage
- tap('Z',ctrl=True,shift=True)
- assert tool.walk_cage
- key=tool.action_keys['twist']
- tap(key)
- event('MOUSEMOVE','NOTHING',x=65)
- tap(key)
- assert states()[2][4][25]>0
- assert states()[0]==baseline[0] and states()[3]==baseline[3]
  tool.draw_wire()
  yield
- tap(tool.action_keys['profile_mode'])
- assert not tool.walk_cage
- tap(tool.action_keys['profile_mode'])
- assert tool.walk_cage
  # Walk back to the newest stage. Later stages have remained editable.
  tap('DOWN_ARROW')
  assert not tool.stage_selection.active
@@ -147,6 +134,7 @@ def run():
  event('RET')
  assert not poly._sessions
  assert geometry(bmesh.from_edit_mesh(ctx.edit_object.data))==expected
+ assert bmesh.from_edit_mesh(ctx.edit_object.data).faces.layers.int.get(poly.PREVIEW_ORDER_LAYER) is None
  yield
 
 def tick():

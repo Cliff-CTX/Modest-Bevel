@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Keep existing Modest bevel keymap entries usable after the extraction."""
 import bpy
 

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Shared numpad entry and bounded arithmetic for the live bevel tools."""
 import ast
 import math
@@ -227,7 +228,7 @@ def handle(tool, context, event):
                 tool.report({'INFO'}, 'Drag a bevel control before typing')
             return {'RUNNING_MODAL'}
         if not tool.numeric_allowed(context, target[0], target[2]):
-            tool.report({'INFO'}, 'Choose a higher Controls level to edit this property')
+            tool.report({'INFO'}, 'Enable this feature in Modest Bevel preferences to edit it')
             return {'RUNNING_MODAL'}
         begin(tool, context, target[0], target[2])
         entry = tool.numeric_entry

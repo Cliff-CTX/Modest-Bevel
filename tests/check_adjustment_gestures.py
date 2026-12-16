@@ -71,6 +71,14 @@ class AdjustmentTests(unittest.TestCase):
         self.assertEqual(self.handle(event('MOUSEMOVE', y=4), .1, horizontal=False), 'MOVE')
         self.assertEqual(self.handle(event('T', 'RELEASE', y=4), .2), 'RELEASE')
 
+    def test_rebase_preserves_movement_and_hold_lifetime(self):
+        self.gesture.begin(event('V'),0,.5)
+        self.handle(event('MOUSEMOVE',x=27),.1)
+        self.gesture.rebase(event('LEFT_CTRL','RELEASE',x=27))
+        self.assertEqual(self.handle(event('MOUSEMOVE',x=28),.2),'MOVE')
+        self.assertEqual(self.gesture.started,0)
+        self.assertEqual(self.handle(event('V','RELEASE',x=28),.3),'RELEASE')
+
 
 if __name__ == '__main__':
     unittest.main()

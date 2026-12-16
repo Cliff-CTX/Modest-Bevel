@@ -1,11 +1,12 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Standalone Modo-inspired polygon, edge and vertex bevel tools."""
 
 import bpy
-from bpy.props import BoolProperty, EnumProperty, FloatProperty, FloatVectorProperty
-from . import bevel_gestures, polygon_bevel, edge_bevel, vertex_bevel, update_ui, compatibility
+from bpy.props import BoolProperty, EnumProperty, FloatProperty, FloatVectorProperty, IntProperty
+from . import bevel_gestures, polygon_bevel, edge_bevel, vertex_bevel, update_ui, compatibility, help_ui, bevel_feedback
 
 
-class MODESTBEVEL_Preferences(update_ui.UpdatePreferences, vertex_bevel.VertexDefaults, bevel_gestures.ModalShortcutPrefs,
+class MODESTBEVEL_Preferences(bevel_feedback.FeedbackPreferences, update_ui.UpdatePreferences, vertex_bevel.VertexDefaults, bevel_gestures.ModalShortcutPrefs,
                              edge_bevel.EdgeBevelDefaults, bpy.types.AddonPreferences):
     bl_idname = __package__
 
@@ -15,34 +16,47 @@ class MODESTBEVEL_Preferences(update_ui.UpdatePreferences, vertex_bevel.VertexDe
             description='Face menu: drag signed inset and extrusion on selected faces')
     polygon_bevel_direction_lock: BoolProperty(name='Direction Lock and Click to Switch', default=False,
             description='Start the polygon bevel with the alternate axis-lock gesture')
-    polygon_bevel_drag_direction: EnumProperty(name='Drag Direction', default='MODO', items=[
+    polygon_bevel_drag_direction: EnumProperty(name='Drag Direction', default='GIZMO', items=[
             ('MODO','Modo Behavior','Horizontal inset/outset and vertical extrusion'),
             ('GIZMO','Follow Gizmo','Lock to a displayed handle direction, then follow it')])
     polygon_bevel_hidden_opacity: FloatProperty(name='Hidden Bevel Edges',
-            subtype='PERCENTAGE', min=0, max=100, default=40, precision=0, update=bevel_gestures.redraw_gizmos,
+            subtype='PERCENTAGE', min=0, max=100, default=19.63360977, precision=0, update=bevel_gestures.redraw_gizmos,
             description='Opacity of occluded bevel lines. The active cap outline stays fully visible')
     polygon_bevel_span_color: FloatVectorProperty(name='Selected Span Color', subtype='COLOR', size=3,
-            default=(.12,.82,.94), min=0, max=1, update=bevel_gestures.redraw_gizmos,
+            default=(0.25540197, 0.41063398, 0.61027873), min=0, max=1, update=bevel_gestures.redraw_gizmos,
             description='Outline color of the selected bevel stages')
     polygon_bevel_active_stage_color: FloatVectorProperty(name='Active Stage Color', subtype='COLOR', size=3,
-            default=(1.,.92,.35), min=0, max=1, update=bevel_gestures.redraw_gizmos,
+            default=(0.38132614, 0.61720681, 0.92158198), min=0, max=1, update=bevel_gestures.redraw_gizmos,
             description='Outline color of the stage at the selection cursor')
-    polygon_bevel_wire_color: FloatVectorProperty(name='Visible Edges', subtype='COLOR', size=3, default=(1.,.57,.08), min=0, max=1, update=bevel_gestures.redraw_gizmos)
+    polygon_bevel_wire_color: FloatVectorProperty(name='Visible Edges', subtype='COLOR', size=3, default=(1, 0.65837497, 0.15896088), min=0, max=1, update=bevel_gestures.redraw_gizmos)
     polygon_bevel_wire_opacity: FloatProperty(name='Visible Edge Opacity', subtype='FACTOR', default=1, min=0, max=1, update=bevel_gestures.redraw_gizmos)
-    polygon_bevel_hidden_color: FloatVectorProperty(name='Occluded Edges', subtype='COLOR', size=3, default=(.95,.32,.045), min=0, max=1, update=bevel_gestures.redraw_gizmos)
-    polygon_bevel_cap_hidden_color: FloatVectorProperty(name='Occluded Cap', subtype='COLOR', size=3, default=(.95,.32,.045), min=0, max=1, update=bevel_gestures.redraw_gizmos)
+    polygon_bevel_hidden_color: FloatVectorProperty(name='Occluded Edges', subtype='COLOR', size=3, default=(1, 0.65837497, 0.15896088), min=0, max=1, update=bevel_gestures.redraw_gizmos)
+    polygon_bevel_cap_hidden_color: FloatVectorProperty(name='Occluded Cap', subtype='COLOR', size=3, default=(1, 0.84687364, 0), min=0, max=1, update=bevel_gestures.redraw_gizmos)
     polygon_bevel_cap_hidden_opacity: FloatProperty(name='Occluded Cap Opacity', subtype='FACTOR', default=1, min=0, max=1, update=bevel_gestures.redraw_gizmos)
-    polygon_bevel_cap_width: FloatProperty(name='Extra Cap Thickness', default=0, min=0, max=16, subtype='PIXEL', update=bevel_gestures.redraw_gizmos)
-    polygon_bevel_span_width: FloatProperty(name='Extra Span Thickness', default=2, min=0, max=16, subtype='PIXEL', update=bevel_gestures.redraw_gizmos)
-    polygon_bevel_active_stage_width: FloatProperty(name='Extra Active Stage Thickness', default=3, min=0, max=16, subtype='PIXEL', update=bevel_gestures.redraw_gizmos)
+    polygon_bevel_cap_width: FloatProperty(name='Extra Cap Thickness', default=2, min=0, max=16, subtype='PIXEL', update=bevel_gestures.redraw_gizmos)
+    polygon_bevel_span_width: FloatProperty(name='Extra Span Thickness', default=1, min=0, max=16, subtype='PIXEL', update=bevel_gestures.redraw_gizmos)
+    polygon_bevel_active_stage_width: FloatProperty(name='Extra Active Stage Thickness', default=2, min=0, max=16, subtype='PIXEL', update=bevel_gestures.redraw_gizmos)
     polygon_bevel_span_opacity: FloatProperty(name='Span Opacity', subtype='FACTOR', default=1, min=0, max=1, update=bevel_gestures.redraw_gizmos)
     polygon_bevel_active_stage_opacity: FloatProperty(name='Active Stage Opacity', subtype='FACTOR', default=1, min=0, max=1, update=bevel_gestures.redraw_gizmos)
+    polygon_bevel_stage_face_opacity: FloatProperty(name='Selected Face Tint', subtype='FACTOR', default=0.25, min=0, max=1, update=bevel_gestures.redraw_gizmos,
+            description='Translucent face highlight for arrow-selected stages; uses the span and active-stage colors')
+    polygon_bevel_stage_face_hidden_opacity: FloatProperty(name='Occluded Face Tint', subtype='FACTOR', default=0.1, min=0, max=1, update=bevel_gestures.redraw_gizmos)
     polygon_bevel_use_matcap: BoolProperty(name='Follow Viewport MatCap', default=True, update=bevel_gestures.redraw_gizmos)
-    polygon_bevel_surface_tint: FloatVectorProperty(name='Surface Tint', subtype='COLOR', size=3, default=(1,1,1), min=0, max=1, update=bevel_gestures.redraw_gizmos)
+    polygon_bevel_use_subdivision: BoolProperty(name='Modifier Preview', default=True, update=bevel_gestures.redraw_gizmos,
+            description='Preview supported native modifier stacks while beveling. Higher subdivision levels take longer to update')
+    polygon_bevel_subdivision_limit: IntProperty(name='Preview Level Limit', default=3, min=1, max=11, soft_max=4,
+            update=bevel_gestures.redraw_gizmos,
+            description='Maximum subdivision level for the temporary preview. The actual modifier and applied result keep their own levels')
+    polygon_bevel_clean_overlap: BoolProperty(name='Clean Overlap Preview', default=True, update=bevel_gestures.redraw_gizmos,
+            description='Stabilize coincident preview surfaces, favoring newer stages and the cap. Geometry and wire depth stay unchanged')
+    polygon_bevel_overlap_strength: FloatProperty(name='Overlap Separation', default=1., min=.25, max=8., precision=2,
+            update=bevel_gestures.redraw_gizmos,
+            description='Strength of the visual overlap cleanup; increase if near-coincident faces still show stripes')
+    polygon_bevel_surface_tint: FloatVectorProperty(name='Surface Tint', subtype='COLOR', size=3, default=(0.82292318, 0.82292318, 0.82292318), min=0, max=1, update=bevel_gestures.redraw_gizmos)
     polygon_bevel_surface_brightness: FloatProperty(name='Surface Brightness', default=1, min=0, max=4, update=bevel_gestures.redraw_gizmos)
     polygon_bevel_use_blender_width: BoolProperty(name='Use Blender Line Width', default=True, update=bevel_gestures.redraw_gizmos,
             description='Follow Preferences > Interface > Display > Line Width for bevel preview edges')
-    polygon_bevel_line_width: FloatProperty(name='Bevel Line Thickness', default=2, min=0.5,
+    polygon_bevel_line_width: FloatProperty(name='Bevel Line Thickness', default=1.5, min=0.5,
             max=12, precision=1, subtype='PIXEL', update=bevel_gestures.redraw_gizmos, description='Width of orange bevel preview edges in pixels')
     polygon_bevel_inset_sensitivity: FloatProperty(name='Inset Drag Sensitivity',
             subtype='PERCENTAGE', default=65, min=1, max=200, precision=0,
@@ -53,47 +67,24 @@ class MODESTBEVEL_Preferences(update_ui.UpdatePreferences, vertex_bevel.VertexDe
     def draw(self, context):
         layout = self.layout
         layout.label(text=f"Modest Bevel {update_ui.VERSION}")
-        header, box = layout.panel('modest_section_4', default_closed=True)
-        header.label(text='Modo Bevel', icon='MOD_BEVEL')
-        if box:
-            box.prop(self, 'bevel_controls')
-            box.label(text='Modo Vertex Bevel', icon='VERTEXSEL')
-            box.prop(self, 'vertex_bevel')
-            if self.vertex_bevel:
-                box.prop(self, 'vertex_bevel_segments')
-                box.prop(self, 'vertex_bevel_profile')
-            box.separator(type='LINE')
-            box.label(text='Modo Edge Bevel',icon='EDGESEL')
-            edge_bevel.draw_defaults(box,self)
-            box.separator(type='LINE')
-            box.label(text='Modo Poly Bevel',icon='FACESEL')
-            box.prop(self, 'polygon_bevel', text='Enable Modo Poly Bevel (Beta)')
-            if self.polygon_bevel:
-                box.prop(self, 'polygon_bevel_drag_direction')
-                row = box.row()
-                row.enabled = self.polygon_bevel_drag_direction=='MODO'
-                row.prop(self, 'polygon_bevel_direction_lock')
-                box.prop(self, 'polygon_bevel_inset_sensitivity')
-            box.separator(type='LINE')
-            box.label(text='Bevel Shared Controls')
-            box.prop(self, 'bevel_numeric_units')
-            box.prop(self, 'bevel_cursor_value')
-            bevel_gestures.draw_appearance_preferences(box, self)
-            bevel_gestures.draw_shortcuts(box, self, context)
-            box.prop(self, 'bevel_default_shortcut')
-            box.label(text='Remap Modo Bevel in Preferences → Keymap → Mesh, or assign it in Keymapper.')
+        bevel_gestures.draw_features(layout, self, context)
+
+        bevel_gestures.draw_appearance_preferences(layout, self)
+        bevel_gestures.draw_value_preferences(layout, self)
+        bevel_feedback.draw_preferences(layout, self)
 
         main = next((addon for addon in context.preferences.addons if addon.module=='modest' or addon.module.endswith('.modest')), None)
         if main and getattr(main.preferences,'bevel_default_shortcut',False) and self.bevel_default_shortcut:
             layout.label(text='An older Modest version also owns B. Disable its bevel shortcut.', icon='INFO')
         update_ui.draw(layout,context)
+        help_ui.draw(layout)
 
 
 def register():
     bpy.utils.register_class(MODESTBEVEL_Preferences)
     registered = []
     try:
-        for module in (polygon_bevel, vertex_bevel, edge_bevel, compatibility, update_ui):
+        for module in (bevel_gestures, polygon_bevel, vertex_bevel, edge_bevel, compatibility, update_ui, help_ui):
             module.register()
             registered.append(module)
     except Exception:
@@ -104,6 +95,6 @@ def register():
 
 
 def unregister():
-    for module in (update_ui, compatibility, edge_bevel, vertex_bevel, polygon_bevel):
+    for module in (help_ui, update_ui, compatibility, edge_bevel, vertex_bevel, polygon_bevel, bevel_gestures):
         module.unregister()
     bpy.utils.unregister_class(MODESTBEVEL_Preferences)

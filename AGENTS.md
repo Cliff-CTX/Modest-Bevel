@@ -15,7 +15,13 @@ before live edits, preserving unsaved work.
 Build or publish distribution ZIPs when Morris requests a release. Every
 published tag must match the extension manifest version. Release assets use
 `modest_bevel-X.Y.Z.zip`, which the updater validates before native installation.
-Preserve the existing beta license identifier unless Morris chooses another license.
+The project is licensed GPL-3.0-or-later. Preserve third-party license notices
+and include the full license text in distribution packages.
+
+When controls change, update `Modest-Bevel-Quickstart.txt` and the reference in
+`Modest-Bevel-Manual.txt`. Before each release, review both against current
+bindings and defaults. The build assembles the bundled Help guide and refreshes
+the standalone text files and checksum; do not hand-edit help inside a ZIP.
 
 ## Agent skills
 

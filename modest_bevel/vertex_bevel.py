@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Vertex-only native bevel with Modest's shared live controls."""
 import bpy
 from bpy.props import BoolProperty, FloatProperty, IntProperty
@@ -29,7 +30,7 @@ class VertexSettings:
     def draw(self, context):
         self.layout.use_property_split = True
         for name in VertexSettings.__annotations__:
-            if edge_bevel.control_level(context) == 'BASIC' and name in {'material','clamp_overlap'}:
+            if not edge_bevel.property_enabled(context,name,self):
                 continue
             self.layout.prop(self, name)
 

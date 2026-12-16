@@ -1,0 +1,87 @@
+MODEST BEVEL - QUICKSTART
+========================
+
+SHAPING KEYS
+- Tap a key, then move the mouse. LMB or the same key confirms.
+- Alternatively, hold the key and move; release to stop.
+- Double-tap resets that property.
+- Related gizmo handles appear together; the active control is highlighted.
+  Click a sibling handle and drag left/right to switch adjustments.
+  Click empty space to confirm and return to the ordinary bevel gizmo.
+
+START BEVELING
+- Select faces, edges or vertices in Edit Mode, then press B.
+- LMB drag: inset/extrude faces, or adjust edge/vertex bevel amount.
+- Drag a gizmo handle: choose its axis directly.
+- RMB drag left/right: add or remove segments.
+- B / Enter / RMB click: apply.
+- Esc: cancel the current stage; Polygon keeps earlier stages.
+- Ctrl-Z / Shift-Ctrl-Z: undo/redo while bevel stays active.
+- MMB / wheel: navigate normally.
+
+BUILD A POLYGON STACK
+- R: repeat the current stage and its settings.
+- Shift-LMB: start a fresh stage.
+- Backspace: remove the latest stage.
+- Double-LMB: roll back the latest inset/extrusion drag.
+- Double-RMB: reset segments to one.
+
+OPTIONAL SHAPING
+Enable these sections in Preferences > Add-ons > Modest Bevel first.
+- D - Profile: bow the walls inward or outward; native profile in Edge/Vertex.
+- F - Profile Bias: move the profile's peak toward either end.
+- S - Segment Spacing: gather slices toward the base or cap.
+- C - Center Bias: gather slices toward the middle or both ends.
+- T - Twist: rotate along the extrusion.
+- V / Z - Bend: adjust angle / direction.
+- RMB drag up/down - Support Edge: adjust support beside an edge bevel.
+Curved profiles and spacing need extra segments.
+
+EDIT AND REUSE STACKS
+- Up / Down - Stage Selection: walk stages; Shift extends the selection.
+  Adjustments and resets affect the selected range.
+- Hold Space - All Stages: temporarily adjust the whole stack.
+- Shift + wheel - Stack History: down browses saved stacks; up returns
+  toward Current.
+- Esc while browsing: restore Current. Edit a preview to adopt it,
+  or B / Enter to apply it.
+Enable Stack History before applying stacks to save them. It keeps six recipes
+until Blender closes.
+
+PRECISION AND PREFERENCES
+- Ctrl while adjusting: snap to increments.
+- Numpad after adjusting: enter values, units or math, such as 20mm or 25/2.
+- Enter / Esc while typing: accept / restore the previous value.
+- F9: live settings, or use your Adjust Last Operation shortcut.
+- Feature sections contain their shortcuts. Core Bevel holds global
+  sensitivity and snapping; Appearance controls the look.
+- Bottom status bar: relevant shortcuts for the current action.
+- Help at the bottom of preferences opens the offline quickstart and manual.
+Feature and shortcut changes take effect on the next bevel.
+
+- Optional Feedback Panel: enable in preferences; drag its header to place it.
+  Shows values, scope, snapping and notices; off by default.
+
+- Unsupported polygon modifier stacks use a base-mesh preview with a notice.
+  The full modifier result returns on Apply; the modifier stack is preserved.
+
+- Modifier Preview supports native Mirror, alone or with Subdivision and
+  Smooth by Angle. Edit the source mesh; generated copies follow automatically.
+
+- Modifier Preview also supports Solidify and Array (including object offsets,
+  length/curve fitting and caps). Complex dependencies can use the fallback.
+
+- Weighted Normal and Normal Edit are previewed natively, including weighted
+  groups and Normal Edit targets. They remain modifiers after applying bevel.
+
+- Simple Deform (bend/twist/taper/stretch) is previewed natively. Bevel controls
+  stay on the source cage while the shaded result shows the deformation.
+
+- Lattice modifiers are previewed natively, including weighted groups, transformed
+  cages and shape keys. Controls stay on the original mesh, as with Simple Deform.
+
+- Armature modifiers preview posed rigs natively, including weighted/envelope
+  deformation and Preserve Volume. Segmented Bendy Bones use the fallback.
+
+- Shrinkwrap previews the evaluated target surface natively, including projection,
+  offsets and groups. Controls stay on the original mesh; complex targets may fall back.

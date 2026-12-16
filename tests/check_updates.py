@@ -56,6 +56,18 @@ class UpdateTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             releases.validate_archive(wrong, release(wrong))
 
+    def test_bundled_manual_is_allowed_but_arbitrary_text_is_not(self):
+        for name in ('Modest-Bevel-Manual.txt', 'unexpected.txt'):
+            stream = BytesIO(archive())
+            with ZipFile(stream, 'a') as package:
+                package.writestr(name, 'A short manual')
+            data = stream.getvalue()
+            if name == 'Modest-Bevel-Manual.txt':
+                releases.validate_archive(data, release(data))
+            else:
+                with self.assertRaises(ValueError):
+                    releases.validate_archive(data, release(data))
+
     def test_rejects_path_traversal_and_case_duplicates(self):
         data = archive()
         for name in ('../escape.py','nested/escape.py','C:\\escape.py'):

@@ -1,10 +1,13 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Viewport handles and distance conversion shared by all bevel operators."""
 import bpy
 import gpu
 from mathutils import Vector
 from bpy_extras.view3d_utils import location_3d_to_region_2d, region_2d_to_location_3d
 from gpu_extras.batch import batch_for_shader
-from . import bevel_readout
+from . import bevel_readout, bevel_feedback
+from . import bevel_gizmo_groups as groups
+from .bevel_bindings import DEFAULTS
 from .bevel_gestures import gizmo_scale, gizmo_hidden
 
 
@@ -52,6 +55,55 @@ class BevelViewport:
     Operators own their draw handler lifetime and expose readout_property().
     Polygon tools opt into projected freehand directions explicitly.
     """
+    def initialize_gizmos(self):
+        bevel_feedback.initialize(self)
+        self.gizmo_mouse_action = None
+        self.gizmo_ignored_releases = set()
+        self.gizmo_line_shader = None
+        self.gizmo_anchor = self.gizmo_anchor_group = None
+
+    def clear_gizmo_input(self):
+        self.gizmo_mouse_action = None
+        getattr(self, 'gizmo_ignored_releases', set()).clear()
+        self.gizmo_anchor = self.gizmo_anchor_group = None
+
+    def update_gizmo_group(self):
+        current = groups.state(self)
+        if current is None or current.name == 'BEVEL':
+            self.gizmo_anchor = self.gizmo_anchor_group = None
+        elif current.name != self.gizmo_anchor_group:
+            self.gizmo_anchor = self.handle_center.copy()
+            self.gizmo_anchor_group = current.name
+
+    def end_gizmo_adjustment(self):
+        chain = getattr(self, 'chain_gesture', None)
+        held = getattr(self, 'held_adjustment', None)
+        drag = getattr(self, 'drag', None)
+        adjustment = self.chain_adjustment if chain else self.adjustment
+        key = (chain['key'] if chain else held[0] if held else
+               drag['key'] if isinstance(drag, dict) else
+               'RIGHTMOUSE' if getattr(self, 'segment_drag', None) is not None else None)
+        if key and not adjustment.latched:
+            action = next((name for name, binding in DEFAULTS.items() if binding == key), None)
+            physical = self.physical_actions.get(action, key)
+            if physical != 'LEFTMOUSE':
+                self.gizmo_ignored_releases.add(physical)
+        if chain:
+            self.end_chain_gesture()
+        self.checkpoint()
+        self.adjustment.cancel()
+        if hasattr(self, 'chain_adjustment'):
+            self.chain_adjustment.cancel()
+            self.chain_tap = None
+        self.drag = None
+        if hasattr(self, 'held_adjustment'):
+            self.held_adjustment = self.segment_drag = self.handle_drag = None
+            self.last_click = self.click_origin = None
+            self.await_axis_press = True
+
+    def gizmo_input(self, context, event):
+        return groups.input_event(self, context, event, gizmo_scale(context))
+
     def handles(self, context):
         matrix = self.obj.matrix_world
         origin = matrix @ self.handle_center
@@ -86,7 +138,15 @@ class BevelViewport:
         context = bpy.context
         if context.region != self.region:
             return
-        handles = {} if gizmo_hidden(self) else self.handles(context)
+        prefs = context.preferences.addons[__package__].preferences
+        current = groups.state(self)
+        group = groups.layout(self, context, self.handles(context), gizmo_scale(context)) if current and groups.visible(self, prefs) else None
+        if group and group.state.name != 'BEVEL':
+            groups.draw(self, context, group, gizmo_scale(context))
+            bevel_readout.draw(self, context)
+            bevel_feedback.draw(self, context)
+            return
+        handles = self.handles(context) if group or not gizmo_hidden(self) else {}
         for name,(start,direction,tip) in handles.items():
             scale = gizmo_scale(context)
             side = Vector((-direction.y, direction.x)) * scale
@@ -102,6 +162,10 @@ class BevelViewport:
             tip_scale = prefs.bevel_gizmo_tip_scale / 100
             red = (*prefs.bevel_gizmo_inset_color, prefs.bevel_gizmo_opacity)
             blue = (*prefs.bevel_gizmo_shift_color, prefs.bevel_gizmo_opacity)
+            if group:
+                active = 'shift' if group.state.active == 'support' else group.state.active
+                red = tuple(c+(1-c)*.4 for c in red[:3]) + (red[3],) if active == 'inset' else red[:3]+(red[3]*.65,)
+                blue = tuple(c+(1-c)*.4 for c in blue[:3]) + (blue[3],) if active == 'shift' else blue[:3]+(blue[3]*.65,)
             width = side * (prefs.bevel_gizmo_width / 2)
             polygon((start-width, tip-width, tip+width, start+width), red if name == 'inset' else blue)
             if name == 'inset':
@@ -118,10 +182,15 @@ class BevelViewport:
                 batch_for_shader(self.surface_shader, 'TRIS', {'pos': positions, 'color': colors}).draw(self.surface_shader)
             finally:
                 gpu.state.blend_set(blend)
+        if group:
+            groups.draw(self, context, group, gizmo_scale(context))
         bevel_readout.draw(self, context)
+        bevel_feedback.draw(self, context)
 
     def picked_handle(self, context, mouse):
         prefs = context.preferences.addons[__package__].preferences
+        if not prefs.bevel_show_gizmo:
+            return None
         return picked_handle(self.handles(context), mouse, gizmo_scale(context),
                              prefs.bevel_gizmo_tip_scale/100, prefs.bevel_gizmo_width)
 
@@ -131,6 +200,7 @@ class BevelViewport:
         xy = location_3d_to_region_2d(self.region, rv3d, world)
         if xy is not None:
             offset = region_2d_to_location_3d(self.region, rv3d, (xy.x + 1, xy.y), world)
-            return (self.obj.matrix_world.inverted_safe().to_3x3() @ (offset-world)).length
+            return ((self.obj.matrix_world.inverted_safe().to_3x3() @ (offset-world)).length
+                    * context.preferences.addons[__package__].preferences.bevel_sensitivity/100)
         return 0
 

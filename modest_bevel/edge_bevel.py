@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Native Blender edge bevel entry point and defaults."""
 import bmesh
 import bpy
@@ -5,10 +6,14 @@ import gpu
 from bpy.app.handlers import persistent
 from mathutils import Vector
 from .bevel_viewport import BevelViewport
+from .bevel_gizmo_groups import state as gizmo_state
 from .bevel_adjustment import AdjustmentGesture
-from . import bevel_readout
+from .bevel_ui import route_interface, update_capture, gesture_context
+from .bevel_gestures import OperationSections, operation_section
+from .bevel_bindings import translate
+from . import bevel_readout, bevel_feedback, bevel_status
 from . import bevel_numbers
-from .bevel_gestures import read_shortcuts, snap_state, stroke_axis, segment_steps, snapped, bound_command, control_level, draw_level, gizmo_hidden
+from .bevel_gestures import read_shortcuts, snap_state, stroke_axis, segment_steps, snapped, bound_command, feature_enabled, property_enabled, gizmo_hidden
 from time import monotonic
 from bpy.props import BoolProperty, EnumProperty, FloatProperty, IntProperty
 
@@ -61,17 +66,19 @@ class EdgeBevelDefaults:
 
 
 def draw_defaults(layout,prefs):
-    layout.prop(prefs,'edge_bevel')
-    col=layout.column()
-    col.enabled=prefs.edge_bevel
-    for name in ('width_mode','segments','profile','end_cap','clamp','slide','outer','inner',
-                 'intersection','normals','seam','sharp','material'):
-        if prefs.bevel_controls != 'BASIC' or name in {'segments','profile'}:
-            col.prop(prefs,'edge_bevel_'+name)
-    if prefs.bevel_controls != 'BASIC':
-        col.label(text='Drag LMB across for amount. Drag RMB across for segments or vertically for Support Edge.')
-    col.label(text=f'Hold {prefs.bevel_key_profile} and move horizontally for profile. Double-tap to reset.')
-
+    for name in ('width_mode','segments'):
+        layout.prop(prefs,'edge_bevel_'+name)
+    groups = (
+        ('Corners',('outer','inner','intersection')),
+        ('Limits & Sliding',('clamp','slide')),
+        ('Surface Data',('normals','seam','sharp','material')),
+    )
+    for title,names in groups:
+        header, body = layout.panel('modestbevel_edge_'+title, default_closed=True)
+        header.label(text=title)
+        if body is not None:
+            for name in names:
+                body.prop(prefs,'edge_bevel_'+name)
 
 def arguments(prefs):
     return dict(offset=0,offset_pct=0,profile_type='SUPERELLIPSE',
@@ -119,7 +126,7 @@ class EdgeSettings:
     def draw(self, context):
         self.layout.use_property_split = True
         for name in self.fields():
-            if control_level(context)=='BASIC' and name not in {'amount','percent','edge_bevel_segments','edge_bevel_profile'}:
+            if not property_enabled(context,name,self):
                 continue
             row = self.layout.row()
             row.enabled = name != 'spread' or self.edge_bevel_inner == 'ARC'
@@ -532,7 +539,7 @@ class LiveBevel(BevelViewport):
 
     def handles(self, context):
         handles = super().handles(context)
-        if control_level(context)=='BASIC':
+        if not feature_enabled(context,'support',self):
             handles.pop('shift', None)
         return handles
 
@@ -557,6 +564,7 @@ class LiveBevel(BevelViewport):
 
         self.drag = None
         self.adjustment = AdjustmentGesture()
+        self.initialize_gizmos()
         self.history = [self.state()]
         self.cursor = 0
         self.popup_open = False
@@ -606,28 +614,16 @@ class LiveBevel(BevelViewport):
         self.last_state = state
         self.update_header()
 
+    def adjustment_hint(self, prop):
+        if prop and prop != self.amount_field() and not getattr(self, self.amount_field()):
+            name = self.properties.bl_rna.properties[self.amount_field()].name
+            return f'Increase {name} to see this adjustment'
+        if prop == 'edge_bevel_profile' and self.edge_bevel_segments == 1:
+            return 'Add segments with RMB drag to see the profile'
+        return ''
+
     def update_header(self):
-        amount = getattr(self, self.amount_field())
-        axis = self.drag and self.drag['axis']
-        amount_label = self.properties.bl_rna.properties[self.amount_field()].name
-        labels = {self.amount_field(): amount_label, 'miter_offset': 'Support Edge',
-                  'edge_bevel_segments': 'Segments', 'edge_bevel_profile': 'Profile'}
-        action = labels[axis[0]] if axis else 'Drag X/Y'
-        if self.drag and self.adjustment.latched:
-            action += ' · Move mouse · LMB confirms'
-        hint = ''
-        if axis and axis[0] != self.amount_field() and not amount:
-            hint = f'Increase {amount_label} to see this adjustment   |   '
-        elif axis and axis[0] == 'edge_bevel_profile' and self.edge_bevel_segments == 1:
-            hint = 'Add segments with RMB drag to see the profile   |   '
-        show_support = self.supports_strips and control_level(bpy.context) != 'BASIC'
-        support = f'   Support Edge {self.miter_offset:.4g}' if show_support else ''
-        right_drag = 'RMB X/Y: Segments / Support Edge' if show_support else 'RMB X: Segments'
-        self.area.header_text_set(f'{hint}{self.bl_label}   {action}   {amount_label} {amount:.4g}'
-                                  f'{support}   Segments {self.edge_bevel_segments}'
-                                  f'   Profile {self.edge_bevel_profile:.2f}   {self.support_note}'
-                                  f'   LMB X: {amount_label}   {right_drag}   Hold {self.action_keys["profile"]}: Profile   {self.snap_modifier.title()}: Snap   Enter: Apply   Esc: Cancel')
-        self.area.tag_redraw()
+        bevel_status.update(self)
 
     def restore_meshes(self):
         if not self.live:
@@ -655,6 +651,10 @@ class LiveBevel(BevelViewport):
         return {'FINISHED'} if applied else {'CANCELLED'}
 
     def cleanup(self, keep_result=False):
+        bevel_status.clear(self)
+        bevel_feedback.cleanup(self)
+        self.clear_gizmo_input()
+        self.gizmo_line_shader = None
         self.readout_quad = self.readout_shader = None
         if not keep_result:
             self.restore_meshes()
@@ -668,13 +668,30 @@ class LiveBevel(BevelViewport):
             if session is self:
                 del _active[key]
         try:
-            self.area.header_text_set(None)
             self.area.tag_redraw()
         except ReferenceError:
             pass
 
     def cancel(self, context):
         self.cleanup()
+
+    def owned_meshes(self):
+        return tuple(source[0] for source in self.sources)
+
+    def finish_external_edit(self):
+        self.cleanup(keep_result=True)
+        self.report({'INFO'}, 'Mesh changed outside the bevel; live result and outside edits preserved')
+        return {'FINISHED'}
+
+    def pause_interaction(self, context):
+        bevel_feedback.pause(self, context)
+        self.clear_gizmo_input()
+        if self.numeric_entry:
+            bevel_numbers.close(self, False)
+        self.drag = None
+        self.adjustment.cancel()
+        self.checkpoint()
+        self.update_header()
 
     def checkpoint(self):
         state = self.state()
@@ -684,19 +701,46 @@ class LiveBevel(BevelViewport):
             self.cursor += 1
 
     def modal(self, context, event):
+        event = translate(self, event)
         try:
-            hidden = gizmo_hidden(self)
-            result = self.handle(context, event)
-            if self.sources and not event.type.startswith('TIMER'):
-                if hidden != gizmo_hidden(self):
-                    self.region.tag_redraw()
-                bevel_numbers.observe(self)
-                bevel_readout.update(self, context, event)
-            return result
+            feedback_result = bevel_feedback.input_event(self, context, event)
+            if feedback_result is not None:
+                if not feedback_result & {'FINISHED','CANCELLED'}:
+                    bevel_status.update(self, context)
+                return feedback_result
+            routed = route_interface(self, context, event)
+            if routed is not None:
+                return routed
+            with gesture_context(self,context):
+                hidden = gizmo_hidden(self)
+                before_group = gizmo_state(self)
+                event, routed_gizmo = self.gizmo_input(context, event)
+                result = routed_gizmo if routed_gizmo is not None else self.handle(context, event)
+                if not result & {'FINISHED','CANCELLED'}:
+                    self.update_gizmo_group()
+                update_capture(self,event,result)
+                if self.sources and not event.type.startswith('TIMER'):
+                    if hidden != gizmo_hidden(self) or before_group != gizmo_state(self):
+                        self.region.tag_redraw()
+                    bevel_numbers.observe(self)
+                    bevel_readout.update(self, context, event)
+                    bevel_feedback.update(self, context, event)
+                    if 'PASS_THROUGH' in result:
+                        bevel_status.clear(self)
+                    else:
+                        bevel_status.update(self, context)
+                return result
         except Exception as exc:
             self.cleanup()
             self.report({'ERROR'}, str(exc))
             return {'CANCELLED'}
+
+    def release_snap(self, event):
+        d = self.drag
+        if d and d['moved'] and d['axis'] and d['axis'][0]!='edge_bevel_segments':
+            d['x'],d['y'] = event.mouse_x,event.mouse_y
+            d['initial'] = getattr(self,d['axis'][0])
+            self.adjustment.rebase(event)
 
     def readout_property(self):
         if self.drag and self.drag['moved'] and self.drag['axis']:
@@ -709,7 +753,7 @@ class LiveBevel(BevelViewport):
         return self.state()
 
     def numeric_allowed(self, context, prop, chain):
-        return prop != 'miter_offset' or control_level(context) != 'BASIC'
+        return property_enabled(context,prop,self)
 
     def numeric_apply(self, entry, value):
         setattr(self, entry['prop'], value)
@@ -743,15 +787,14 @@ class LiveBevel(BevelViewport):
             self.update_header()
             return {'PASS_THROUGH'}
         if key == 'WINDOW_DEACTIVATE':
-            self.drag = None
-            self.adjustment.cancel()
-            self.checkpoint()
-            self.update_header()
+            self.pause_interaction(context)
             return {'RUNNING_MODAL'}
         if press and key == 'ESC':
             self.cleanup()
             return {'CANCELLED'}
         snap_event, snap = snap_state(self.snap_modifier, event)
+        if snap_event and not snap:
+            self.release_snap(event)
         profile_key = self.action_keys['profile']
         interval = context.preferences.inputs.mouse_double_click_time / 1000
         if self.drag and self.drag['key'] == profile_key:
@@ -772,7 +815,7 @@ class LiveBevel(BevelViewport):
             elif outcome == 'WAIT':
                 return {'RUNNING_MODAL'}
         if press:
-            if key == profile_key and not (event.ctrl or event.alt or event.oskey):
+            if feature_enabled(context,'profile',self) and key == profile_key and not (event.ctrl or event.alt or event.oskey):
                 self.checkpoint()
                 if self.adjustment.begin(event, monotonic(), interval):
                     self.edge_bevel_profile = getattr(context.preferences.addons[__package__].preferences, self.profile_preference)
@@ -855,7 +898,7 @@ class LiveBevel(BevelViewport):
                     return {'RUNNING_MODAL'}
                 d['moved'] = True
                 if d['axis'] is None:
-                    vertical = control_level(context) != 'BASIC' and self.supports_strips and d['key'] == 'RIGHTMOUSE' and direction == 'Y'
+                    vertical = feature_enabled(context,'support',self) and self.supports_strips and d['key'] == 'RIGHTMOUSE' and direction == 'Y'
                     prop = 'edge_bevel_segments' if d['key'] == 'RIGHTMOUSE' else self.amount_field()
                     d['axis'] = ('miter_offset' if vertical else prop,
                                  Vector((0,1) if vertical else (1,0)))
@@ -868,7 +911,8 @@ class LiveBevel(BevelViewport):
             if prop == 'edge_bevel_segments':
                 value = d['initial'] + segment_steps(pixels, scale)
             else:
-                step = {'edge_bevel_profile':.005/scale,'percent':.25/scale}.get(prop,d['unit'])
+                step = ({'edge_bevel_profile':.005/scale,'percent':.25/scale}[prop] * context.preferences.addons[__package__].preferences.bevel_sensitivity/100
+                        if prop in {'edge_bevel_profile','percent'} else d['unit'])
                 value = d['initial'] + pixels*step
                 if snap:
                     value = snapped(context, prop, value)
@@ -891,7 +935,7 @@ class MODESTBEVEL_OT_edge_bevel(LiveBevel, EdgeSettings, bpy.types.Operator):
                     context.tool_settings.mesh_select_mode[1] and bpy.ops.mesh.bevel.poll())
 
 
-class LiveBevelPopup:
+class LiveBevelPopup(OperationSections):
     def invoke(self, context, event):
         session = _active.get(context.area.as_pointer())
         if (not session or session.popup_open or
@@ -899,33 +943,52 @@ class LiveBevelPopup:
             return {'CANCELLED'}
         self.session = session
         self.restore(session.state())
+        self.remember_layout()
         session.popup_open = True
         return context.window_manager.invoke_popup(self, width=340)
 
     def draw(self, context):
         self.layout.label(text=self.bl_label)
-        super().draw(context)
-        self.layout.separator()
-        self.layout.prop(context.preferences.addons[__package__].preferences, 'bevel_cursor_value')
-        hint = ''
-        if control_level(context)=='BASIC':
-            names = (set(self.fields()) - {'amount','percent','edge_bevel_segments','edge_bevel_profile'}
-                     if self.session.supports_strips else {'clamp_overlap','material'})
-            if self.session.supports_strips and self.edge_bevel_inner != 'ARC':
-                names.discard('spread')
-            fields = self.properties.bl_rna.properties
-            active = [fields[n].name for n in sorted(names)
-                      if getattr(self,n) != fields[n].default]
-            if active:
-                hint = ', '.join(active) + ' · Standard'
-        draw_level(self.layout,context,hint)
+        layout = self.layout
+        col = layout.column()
+        col.use_property_split = True
+        if self.session.supports_strips:
+            col.prop(self,'edge_bevel_width_mode')
+            col.prop(self,'percent' if self.edge_bevel_width_mode == 'PERCENT' else 'amount')
+            col.prop(self,'edge_bevel_segments')
+            if feature_enabled(context,'profile',self.session):
+                col.prop(self,'edge_bevel_profile')
+            if feature_enabled(context,'support',self.session):
+                col.prop(self,'miter_offset')
+            body = operation_section(layout,self,'show_geometry_options','Geometry Options')
+            if body is not None:
+                for name in ('edge_bevel_outer','edge_bevel_inner','spread','edge_bevel_intersection',
+                             'edge_bevel_end_cap','edge_bevel_clamp','edge_bevel_slide'):
+                    row = body.row()
+                    row.enabled = name != 'spread' or self.edge_bevel_inner == 'ARC'
+                    row.prop(self,name)
+            body = operation_section(layout,self,'show_surface_options','Surface')
+            if body is not None:
+                for name in ('edge_bevel_normals','edge_bevel_seam','edge_bevel_sharp','edge_bevel_material'):
+                    body.prop(self,name)
+        else:
+            for name in ('amount','edge_bevel_segments','edge_bevel_profile'):
+                if property_enabled(context,name,self.session):
+                    col.prop(self,name)
+            body = operation_section(layout,self,'show_geometry_options','Geometry Options')
+            if body is not None:
+                body.prop(self,'clamp_overlap')
+            body = operation_section(layout,self,'show_surface_options','Surface')
+            if body is not None:
+                body.prop(self,'material')
 
     def check(self, context):
+        layout_changed = self.layout_changed()
         if self.session in _active.values() and self.state() != self.session.state():
             self.session.restore(self.state())
             self.session.refresh()
             return True
-        return False
+        return layout_changed
 
     def execute(self, context):
         if self.session in _active.values():

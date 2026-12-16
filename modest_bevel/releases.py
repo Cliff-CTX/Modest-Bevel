@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Discover and verify Modest Bevel release archives, including private releases."""
 from dataclasses import dataclass
 import hashlib
@@ -117,7 +118,8 @@ def validate_archive(data, release):
             path = PurePosixPath(name)
             if (len(path.parts) != 1 or path.name != name or '\\' in name or ':' in name
                     or entry.is_dir() or stat.S_ISLNK(entry.external_attr >> 16)
-                    or not (name.endswith('.py') or name in {'blender_manifest.toml', 'README.md', 'LICENSE.txt'})):
+                    or not (name.endswith('.py') or name in {
+                        'blender_manifest.toml', 'README.md', 'LICENSE.txt', 'Modest-Bevel-Manual.txt'})):
                 raise ValueError(f'Unexpected file in update archive: {name}')
         manifest = tomllib.loads(archive.read('blender_manifest.toml').decode('utf8'))
         if (manifest.get('id') != 'modest_bevel' or manifest.get('type') != 'add-on'

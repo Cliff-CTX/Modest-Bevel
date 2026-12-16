@@ -1,0 +1,328 @@
+MODEST BEVEL 0.4.0 BETA
+=======================
+Interactive polygon, edge and vertex beveling for Blender 5.2.3 or newer.
+
+INSTALL
+-------
+Preferences > Get Extensions > menu > Install from Disk.
+Choose modest_bevel-0.4.0.zip, then enable Modest Bevel.
+Settings: Preferences > Add-ons > Modest Bevel.
+The Help button at the bottom opens this offline guide in your text viewer.
+Updating from 0.2.0: install this ZIP manually using Install from Disk.
+The older updater does not recognize the newly bundled text manual.
+
+START SIMPLE
+------------
+Optional feature sections start unchecked on a fresh install. Check the ones
+you want without opening them; open a section for settings and shortcuts.
+Existing explicitly saved preferences keep their values.
+
+Core Polygon, Edge and Vertex Bevel are ready to use. The default B shortcut
+chooses the tool from your mesh selection mode. The gizmo remains enabled.
+Core Bevel contains global sensitivity, increment snapping and core shortcuts.
+Appearance controls colors, line widths, shading, gizmo and the value bubble.
+
+CORE CONTROLS
+-------------
+B in mesh Edit Mode       Start the matching bevel, idle with a gizmo.
+LMB drag                  Adjust inset/outset or extrusion in Polygon;
+                          adjust amount in Edge/Vertex. Release stops moving.
+Drag a gizmo handle       Explicitly choose its adjustment axis.
+RMB drag left/right       Add or remove segments.
+B / Enter / RMB click     Apply the bevel.
+Esc                       Cancel the current operation. Polygon keeps earlier
+                          completed stages in the current stack.
+Ctrl-Z / Shift-Ctrl-Z     Undo / redo adjustments while the tool stays active.
+MMB / wheel               Normal viewport navigation.
+Ctrl during adjustment    Increment snapping. Release retains the snapped value.
+F9                        Live numeric settings (or your Adjust Last Operation key).
+
+Follow Gizmo is the default Polygon drag direction. Each stroke chooses and
+locks to one displayed handle direction. Modo Behavior is an alternative:
+horizontal inset/outset, vertical extrusion. Choose it under Core Bevel.
+
+POLYGON STAGES
+--------------
+R                         Repeat the current stage, including its shape settings.
+Shift-LMB                 Start a fresh stage, resetting its shape and segments.
+Backspace                 Remove the latest whole stage; keep beveling.
+Double-LMB                Undo the latest inset/extrusion drag.
+Double-RMB                Reset segments to one; works over a selected span too.
+I                         Toggle individual faces / connected regions.
+
+OPTIONAL FEATURES - ENABLE THEIR SECTION FIRST
+---------------------------------------------
+Profile & Spacing:
+  D                       Profile amount. In Edge/Vertex: native bevel profile.
+  F                       Polygon profile bias: move the profile peak.
+  S                       Polygon segment spacing: favor base or cap.
+  C                       Polygon center bias: favor the middle or both ends.
+
+Twist:
+  T                       Polygon twist.
+
+Bend:
+  V                       Bend angle.
+  Z                       Bend direction. Ctrl-Z remains Undo.
+  First bend supplies 8 segments when starting at one. You can reduce them.
+  Double-V resets angle and segments to one. Double-Z resets direction.
+
+Support Edge:
+  RMB drag up/down        Edge Bevel support offset. Horizontal stays segments.
+
+Stage Selection:
+  Up / Down               Walk Polygon stages, selecting one at a time.
+  Shift-Up / Shift-Down   Extend or shrink a contiguous selection.
+  Adjustments and resets affect selected stages. Selected bends form one arc.
+
+All Stages:
+  Hold Space + gesture    Adjust the whole Polygon stack temporarily.
+  Space + double-tap      Reset that property across the whole stack.
+  Tapping Space hands off to your normal Space binding after applying.
+
+SHAPING GESTURES
+----------------
+Tap a shaping key, then move the mouse; LMB or the same key confirms.
+Alternatively hold the key and move; release stops adjustment.
+Double-tap the key to reset its value in the current scope.
+
+GROUPED GIZMOS
+The gizmo changes while a shaping key is held or tap-engaged:
+- D / F: Profile amount and profile bias.
+- S / C / segment drag: Segment spacing, center bias and slice count.
+- V / Z: Bend angle and direction.
+- T: Twist ring.
+Inset/extrusion keep their usual handles; Edge amount/support share a group.
+Only controls supported by the current mode and enabled features are shown.
+The active control is highlighted and the title shows the edit scope.
+Click a sibling handle and drag left/right to switch adjustments. The group
+stays anchored while editing; mouse release or confirmation returns to the
+ordinary gizmo. A short click on a shaping handle tap-engages it; clicking
+empty space confirms. Slice-count handles use click-drag and never apply the
+bevel on a plain click. Rotation rings keep horizontal mouse adjustment.
+Groups share the existing Gizmo size, stem, tip, color and opacity preferences.
+Numeric entry and settings popups hide the gizmo until they close.
+Profile curvature and spacing need intermediate segment rings.
+The header gives brief hints when current settings prevent a visible effect.
+
+NUMBERS, UNITS AND MATH
+----------------------
+After an adjustment, start typing with the numpad. Once entry is active,
+either number row works. X / Y chooses Polygon inset / extrusion for entry.
+Examples: 25mm, 2cm, 1in, 25/2, (20+5)*2, 20mm+1cm.
+Enter accepts the number and keeps bevel active. Esc restores the prior value.
+Backspace edits the expression. Angles follow Blender's angle units.
+An explicitly entered distance unit is remembered during this Blender session.
+Choose Metric / Imperial / Both under Numbers & Value Display.
+
+STACK HISTORY - OPTIONAL, POLYGON ONLY
+-------------------------------------
+Enable Stack History, then apply stacks to save up to six distinct recipes.
+Shift + wheel down        Browse newest toward oldest, with immediate previews.
+Shift + wheel up          Return toward Current at the top. No wrapping.
+Esc while browsing        Restore Current and keep bevel active.
+Edit a recalled preview   Adopt it; save the displaced nonempty Current.
+B / Enter                 Apply the visible recipe directly, also saving Current.
+Undo                      Undo the edit, then adoption, to recover Current.
+Undo/Redo while browsing  Return to Current and act on it in the same keypress.
+
+History lasts until Blender closes and survives geometry Undo. Duplicate
+recipes move to newest. A seventh distinct recipe removes the oldest.
+Browsing works only while idle, not during drags, typing or an open menu.
+Recipes retain dimensions and stage settings; they do not contain a source mesh.
+Explicit wall materials match existing slots by name; missing names inherit.
+
+PREFERENCES AND REMAPPING
+------------------------
+Each feature section contains its shortcuts. Tap, hold and double-tap behavior
+travel together when you rebind an action. Occupied bindings swap.
+Launch B uses Blender's native Mesh keymap. Core Bevel owns apply/cancel,
+repeat/remove, mouse controls, global sensitivity and snapping.
+Feature and shortcut changes affect the next bevel. Appearance redraws live.
+Changing preferences does not erase existing shape values in a working stack.
+
+While idle, move outside the viewport to use menus, Preferences and editors.
+Return to continue. A held drag can continue across neighboring editors until
+release. External object transforms refresh the preview on return. If the mesh
+itself changes elsewhere, the tool closes its preview and preserves that edit.
+
+SUBDIVISION PREVIEW
+-------------------
+Polygon can show supported native modifier stacks while retaining its control cage.
+Appearance > Polygon Surface: Modifier Preview and Preview Level Limit.
+The default limit is 3; the actual modifier keeps its own level.
+Use a single-user mesh. See the modifier sections below for supported stacks
+and fallback conditions. High subdivision levels take longer to update.
+
+UPDATES AND FEEDBACK
+--------------------
+The repository and release downloads are public. Automatic GitHub updates do
+not require an account or token. Enable Blender's Allow Online Access and use
+the Updates section. ZIPs can also be installed manually using Install from Disk.
+
+For bug reports, include Blender version, selection mode, enabled feature
+sections, reproduction steps and preferably a short video or small test mesh.
+
+Restore Stack (reopening an already applied bevel) is a future workshop idea.
+It is not included in this beta.
+
+FEEDBACK PANEL
+--------------
+Preferences > Feedback Panel enables a separate read-only viewport panel.
+It is off by default and independent of the existing cursor bubble and gizmos.
+It shows the current adjustment/value, stage scope, snapping state and tool notices.
+Drag the header to reposition it; the position is shared by all three bevel tools
+and remembered in preferences. Save Preferences to retain it across Blender launches
+if automatic preference saving is disabled. Escape during a panel move restores
+its previous position and keeps the bevel live. Clicking the panel pauses any
+current adjustment at its existing value. Moving it creates no mesh Undo step.
+Panel Width has its own setting; text size and colors follow the value bubble.
+
+Subdivision preview supports Blender's Smooth by Angle node modifier alongside
+Subdivision, preserving modifier order and smoothing inputs. Other geometry-node
+stacks remain guarded unless their graph is verified as shading-only.
+
+CONTEXTUAL SHORTCUT HINTS
+-------------------------
+The bottom Blender status bar shows core shortcuts while idle and the relevant
+confirm, reset and snap controls during an adjustment. Hints use your configured
+bindings. Notices take priority. Values remain in the cursor bubble, with expanded
+information in the optional Feedback Panel. The viewport header stays native.
+Hints yield while interacting with other editors, navigation or settings popups,
+and clear when bevel ends. Full controls remain listed in this guide.
+
+UNSUPPORTED MODIFIER STACKS
+----------------------------
+Polygon Bevel uses a consistent base-mesh preview when it cannot reproduce an
+active modifier stack. The status bar and Feedback Panel identify the fallback.
+Modifier display in Edit Mode is temporarily deferred during that preview;
+viewport enablement, render settings, order and modifier values are preserved.
+Apply and Cancel restore the original Edit Mode visibility. Saves restore it
+before writing. Moving to another editor temporarily shows the ordinary object
+and restores real modifier settings for editing; returning resumes the preview.
+This covers unsupported modifiers even without Subdivision, and the same base
+preview is used when subdivision preview is disabled or exceeds its density limit.
+Native Mirror preview is supported; other unsupported modifiers use this
+fallback. Edge/Vertex keep using Blender's live edit-mesh display.
+
+MIRROR PREVIEW
+----------------
+Appearance > Polygon Surface > Modifier Preview evaluates native Mirror, alone
+or in supported stacks with Subdivision and Smooth by Angle. The former
+Subdivision Preview checkbox has the same saved preference, with a broader name.
+Modifier order, axes, merge/bisect, UV settings, vertex groups and a separate
+Mirror Object are copied into an isolated native evaluation. Transforms are
+preserved. Source modifiers and referenced objects stay untouched.
+Generated copies follow the source; shaping controls and gizmos still edit the
+original mesh. This does not make generated faces independently selectable.
+Mirror Clipping is an Edit Mode transform constraint: this preview does not add
+new clipping constraints to inset, extrusion, twist or bend. Merge/bisect remain
+native modifier operations, and preview matches the applied source geometry.
+Heavy combinations of mirror axes and subdivision use the base-mesh fallback
+when the preview face budget is exceeded. Scratch references are removed at
+UI/save/cleanup boundaries and are never saved with the user's scene.
+Parent-induced shear is preserved for the source and transform references.
+Saving while paused over another editor keeps the cached display without
+reevaluating modifiers or recreating temporary data. Returning resumes the preview.
+
+SOLIDIFY AND ARRAY PREVIEW
+----------------------------
+Modifier Preview supports native Solidify in Simple and Complex modes, including
+vertex-group thickness, rim generation and material offsets. Source vertex-group
+names and weights are supplied to native evaluation before assigning modifiers.
+Array supports relative, constant and object offsets, merge settings, UV data,
+length/curve fitting and start/end cap meshes. See Array Fitting and Caps below
+for supported dependencies and the remaining fallback cases. Large copy counts are checked against
+the preview budget before evaluation. Thickness and copies still come from the
+modifier; the bevel shapes the editable source and previews the generated result.
+All six Mirror/Subdivision/Smooth by Angle orders have been compared against the
+applied result, including reordering and visibility changes during bevel.
+
+NORMAL MODIFIER PREVIEW
+-------------------------
+Modifier Preview supports native Weighted Normal and Normal Edit, standalone or
+in supported stacks. Weighted Normal settings include weighting mode, sharp edges,
+face influence and vertex groups. Normal Edit includes radial, directional and
+parallel modes, offsets, mixing and a target object's current world transform.
+Targets use disposable transform proxies; source objects and modifiers stay intact.
+Preview reads Blender's evaluated corner normals. These filters do not add new
+bevel controls or change how shaping gestures edit the source. Apply commits the
+bevel and leaves the normal modifiers in place. UI and save boundaries remove
+scratch references, and returning to the tool refreshes target transforms.
+
+SIMPLE DEFORM PREVIEW
+-----------------------
+Modifier Preview supports native Simple Deform: Twist, Bend, Taper and Stretch,
+including deform axes, limits, axis locks, vertex groups/inversion and origin
+objects. A transformed/parented origin is represented by a disposable transform
+proxy; user objects and modifiers stay intact. Changes made through other UI
+are refreshed when returning to bevel. Scratch references are removed at UI,
+save and cleanup boundaries. Applying bevel leaves the modifier in place.
+The shaded result shows the deformation. Custom gizmos, stage outlines and drag
+axes continue to address the undeformed source cage. Show On Cage does not move
+these custom controls onto the deformed surface. This does not change the bevel's
+own Bend/Twist controls, stage selection or Undo behavior.
+
+ARRAY FITTING AND CAPS
+------------------------
+Array Fixed Count, Fit Length and Fit Curve run through Blender's native modifier.
+Fit Curve supports unmodified Poly and Bezier curve objects, including cyclic
+paths and object scale. It fits the array length; it does not bend the array along
+the path. Start/end caps use snapshots of their evaluated mesh, preserving UVs,
+material indices and vertex groups. Common native cap modifiers are included.
+Replacing or editing a curve/cap through other UI is refreshed on return to bevel.
+Previews inspect geometry entering each fitted Array and check a conservative
+size budget before allowing native evaluation. Excessive length/count uses the
+base-mesh fallback; the actual native fit result is never silently truncated.
+NURBS, modified or animated curve data, caps in Edit Mode, caps with complex node/
+simulation dependencies, and dependencies on the editable source retain the clear
+fallback. A cap pointing to the source itself is ignored, matching native Array.
+Curve/cap proxies and copied data are removed at UI/save/cleanup boundaries.
+
+LATTICE PREVIEW
+-----------------
+Modifier Preview supports native Lattice deformation with modifier strength,
+vertex groups/inversion, cage-point groups and interpolation settings. Temporary
+cage snapshots preserve the full evaluated transform, including parent-induced
+shear, and bake the current shape-key pose without changing the original keys or
+animation. Cage edits, animation and target replacements refresh on UI reentry.
+Gizmos, outlines and adjustment axes continue to edit the undeformed source mesh;
+the shaded result shows the Lattice deformation. This does not add a new bevel
+shaping action. Applying bevel leaves the Lattice modifier and original cage intact.
+Cages in Edit Mode or with active modifiers use the clear base-mesh fallback.
+Temporary cages, lattice data and copied keys are removed on UI/save/cleanup
+boundaries. Cancel preserves the original mesh and cage.
+
+ARMATURE PREVIEW
+------------------
+Modifier Preview supports Armature deformation through a private rig snapshot.
+Evaluated bone matrices include current animation, constraints and IK; native
+Armature evaluation then skins the temporary bevel result. Vertex groups, bone
+envelopes, Preserve Volume and Multi Modifier settings are retained in stack order.
+The original rig, constraints and actions are never redirected or edited.
+Pose/rig changes through other UI are refreshed on returning to bevel. Controls
+remain on the editable source cage while shading shows the posed result. Apply
+commits the bevel and keeps the Armature modifier and original rig in place.
+Rigs in Edit Mode or using segmented Bendy Bones retain the base-mesh fallback.
+Bone pose targets, private rig objects and copied Armature data are removed at
+UI/save/cleanup boundaries. Cancel leaves the source mesh and rig intact.
+Small float-rounding differences can occur when snapshotting a pose; verification
+uses tight geometry tolerances and up to 0.03 degrees for the tested combination
+with Weighted Normal. Without enabled Edit Mode modifiers this path is inactive.
+
+SHRINKWRAP PREVIEW
+-------------------
+Modifier Preview supports native Nearest Surface Point, Project, Nearest Vertex
+and Target Normal Project. Snap modes, offsets, vertex groups/inversion, projection
+axes/directions/limits, face culling, auxiliary targets and projection subdivision
+are passed to Blender in modifier order. Target modifiers and current shape-key
+poses are baked into private mesh snapshots; original targets remain unchanged.
+Target geometry/transforms and target replacements refresh on UI reentry. Controls
+and outlines still address the editable source mesh; shading shows the wrapped
+result. Applying bevel leaves the Shrinkwrap modifier and target assignments intact.
+Targets must be meshes outside Edit Mode. Known ID dependencies on the editable
+source use the base-mesh fallback to avoid uncertain feedback. This guard is
+conservative and can also defer some indirect relationships. Dense targets and
+excessive projection subdivision likewise use a clear fallback. Target snapshots
+and their frames/data are removed at UI/save/cleanup boundaries; Cancel preserves
+the original mesh and targets. Without enabled Edit Mode modifiers this path is inactive.

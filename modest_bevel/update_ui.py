@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Update checks and verified installation through Blender's extension installer."""
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path

@@ -16,10 +16,12 @@ def run():
     bpy.ops.preferences.addon_enable(module='modest_bevel')
     from modest_bevel import polygon_bevel as poly
     prefs = bpy.context.preferences.addons['modest_bevel'].preferences
+    from tests.bevel_fixture import enable_features
+    enable_features(prefs)
     prefs.automatic_update_checks = False
     prefs.polygon_bevel = True
     prefs.bevel_controls = 'PRO'
-    assert prefs.polygon_bevel_drag_direction=='MODO'
+    assert prefs.polygon_bevel_drag_direction=='GIZMO'
     bpy.ops.mesh.primitive_plane_add()
     bpy.ops.object.mode_set(mode='EDIT')
     bpy.context.tool_settings.mesh_select_mode=(False,False,True)

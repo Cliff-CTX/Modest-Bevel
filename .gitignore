@@ -3,3 +3,4 @@ __pycache__/
 releases/
 *.blend
 *.blend1
+.scratch/modifier-review/

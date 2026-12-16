@@ -2,7 +2,7 @@
 
 Select faces in Edit Mode, then press **B**.
 
-**Controls** at the top of Modo Bevel preferences and at the bottom of the live settings popup sets the level for all three bevels. Basic is the fresh-install default. Choose Standard for polygon profile, twist, biases, selected spans, and advanced mesh settings. Pro also enables Span Cage and All Stages. You can switch during a bevel and preserve the shape.
+Preferences use **global feature sections**, replacing control levels. Check/uncheck Profile & Spacing, Twist, Bend, Support Edge, Stage Selection and All Stages directly in their closed headers. Open a section to remap its shortcuts. Disabling controls preserves existing shaping and releases bindings on the next bevel. **Core Bevel → Global Sensitivity & Snapping** owns shared drag sensitivity and snap increments. Optional features default off in 0.3.0. Enable the sections you want; Stack History then remembers six polygon recipes for the Blender session.
 
 | Input | Action |
 |---|---|
@@ -10,7 +10,7 @@ Select faces in Edit Mode, then press **B**.
 | LMB drag up/down | Extrude |
 | Drag a handle | Adjust its axis |
 | Double-LMB | Roll back the latest inset/extrusion stroke |
-| Ctrl during a drag | Snap |
+| Ctrl during a drag | Snap; releasing Ctrl retains the snapped value and continues smoothly |
 | Shift-LMB | Start a fresh stage |
 | R | Repeat the current stage |
 | MMB | Navigate using Blender’s keymap |
@@ -24,7 +24,8 @@ Select faces in Edit Mode, then press **B**.
 | Hold F + move left/right | Profile bias |
 | Hold S + move left/right | Space rings toward the base or cap (−2 to +2) |
 | Hold C + move left/right | Center Bias, toward both ends or the middle (−2 to +2) |
-| Tap V | Toggle Per Stage / Span Cage on the selected span |
+| Tap/hold V | Bend Angle; a selected run bends as one arc |
+| Tap/hold Z | Bend Direction; Ctrl-Z stays Undo |
 | Double-tap D / T / F / S / C | Reset that property |
 | ↑ / ↓ | Walk through bevel stages, selecting one at a time |
 | Shift-↑ / Shift-↓ | Extend or shrink a contiguous stage selection |
@@ -72,7 +73,7 @@ Segments require whole-number results. Incomplete expressions and division by
 zero show a hint while retaining the last valid preview.
 
 Distances accept mm, cm, dm, m, dam, hm and km, plus in, ft, yd, mi and thou.
-**Numeric Units** under Bevel Shared Controls selects Metric, Imperial or Both.
+**Numeric Units** under Numbers & Value Display selects Metric, Imperial or Both.
 Both is the default and accepts mixed expressions such as 1in + 5mm.
 The other choices restrict suffixes and initial guesses to that system.
 Inch/inches, foot/feet, yard/yards and mile/miles are also accepted.
@@ -92,28 +93,35 @@ amount, within limits. After an All Stages gesture, numeric entry is a shared
 change from each stage's value, labeled All Stages in the bubble. Accepted entry
 is one internal Undo step. Esc or loss of window focus restores the state from
 before entry. Typing remains visible when the ordinary cursor readout is disabled.
-Change Space under **Bevel Shared Controls → Modal Shortcuts → Hold for All Stages**.
+Change Space under **All Stages → Hold for All Stages**.
 
-Toggle **Show Value Near Cursor** in § or in **Modest → Modo Bevel → Bevel Shared Controls**. The same setting applies to all three bevels.
+Toggle **Show Value Near Cursor** in **Modest Bevel → Numbers & Value Display**. The same setting applies to all three bevels.
 
-The bevel gizmo hides while adjusting a value and returns on release. The value
-bubble remains available during adjustments and numeric entry.
-**Bevel Shared Controls → Gizmo Appearance** sets size, stem thickness, opacity,
+While adjusting, related grouped gizmos replace the ordinary handles. The
+active control is highlighted; confirmation or release restores ordinary handles.
+Numeric entry and settings popups hide the gizmos. The value bubble stays available.
+**Appearance → Gizmo** sets size, stem thickness, opacity,
 inset/amount color and extrusion/support color for all three bevels. Picking scales
 with the handles. MMB interrupts an adjustment and hands navigation to Blender.
 
 In a selected span, cyan rings mark the selected stages. The active stage has yellow outlines. Plain arrows move the active stage and select it alone. Shift-arrows keep a fixed anchor, shrinking or extending the selection as you walk. Down Arrow to the newest stage with no Shift restores the ordinary look. Later stages remain in place while you edit earlier ones.
 
-With two or more stages selected using Shift-arrows, tap **V** or open **§ → Profile Mode → Span Cage**. The cyan joins act as control rings for a continuous profile. D adjusts smoothing, S distributes samples along the span, C gathers them toward the middle or both ends, and F biases smoothing toward one end. RMB drag changes the cage resolution from its initial one segment per stage. Switch to **Per Stage** to recover the original stage settings and segment counts. Hold T to twist across the whole cage. Double-T resets cage twist.
+Bend uses **V** for Angle and **Z** for Direction. Selected stages form one arc,
+with the turn distributed by extrusion length; Space extends the scope to all
+stages. The first nonzero bend raises one-segment stages to 8. RMB can reduce
+that afterward. Double-V resets angle and segments to 1 throughout the scope;
+double-Z resets direction. A fresh stage continues from the bent cap with zero
+additional bend, while Repeat copies the bend. Span Cage is frozen; see
+`freezer/span-cage/` for the archived implementation.
 
-With earlier stages included, double-tap D, F, S, C or T to clear just that property throughout the selected span, including contributions from older stages and cages. The reset carries across both profile modes. Ctrl-Z restores it as one edit. Double-RMB resets the selected stages to one segment. Single-RMB Apply waits briefly for a possible second click.
+With earlier stages included, double-tap D, F, S, C or T to clear just that property throughout the selected span, including contributions from older stages. Ctrl-Z restores it as one edit. Double-RMB resets the selected stages to one segment. Single-RMB Apply waits briefly for a possible second click.
 
 Profile needs at least two segments. Settings stay when you dismiss §. Fresh stages reset shape values; Repeat copies them.
 
-Tap any shaping key (D, T, F, S or C), release it, then move the mouse to adjust.
+Tap any shaping key (D, T, F, S, C, V or Z), release it, then move the mouse to adjust.
 LMB confirms that value and leaves bevel active. Hold the key and drag to adjust
 only while held. Double-tap still resets the property. These gestures follow
-remapped keys and apply to selected spans and Span Cage, plus Edge and Vertex
+remapped keys and apply to selected spans, plus Edge and Vertex
 Profile. With Space held, shaping keys also support tap-to-engage for All Stages.
 
 While a tapped shaping control is active, tap its key again to confirm the value.
@@ -121,9 +129,62 @@ LMB also confirms. A quick double-tap before adjusting still resets the property
 
 When entering an exact value on a stage selection, the number sets the active stage’s value and changes the other selected stages by the same amount, within limits. The live settings popup also edits the selected stages.
 
-**Modo Bevel → Bevel Shared Controls → Appearance** groups the custom drawing
-settings into Polygon Preview, Stage Selection, Gizmo, and Value Bubble.
+**Modo Bevel → Appearance** groups the custom drawing
+settings into Polygon Surface, Polygon Lines & Occlusion, and Gizmo. Stage
+Selection owns its highlight colors; Numbers & Value Display owns the bubble.
 Appearance changes redraw live. Gizmo length and tip-size changes also update
 picking. Surface Tint and Surface Brightness affect the shaded polygon preview;
 Follow Viewport MatCap chooses whether that preview uses the viewport MatCap.
 Right-click a preference and choose Reset to Default to restore that setting.
+
+
+## Remapping
+
+Each feature section contains its shortcuts. Core Bevel owns launch, mouse,
+repeat/remove, apply/cancel and shared sensitivity/snapping controls. Each action
+keeps tap/hold/double-tap when rebound.
+Occupied bindings swap; reset icons restore one action and Restore Control
+Defaults restores all internal controls. Launch uses Blender's native Mesh
+keymap. Ctrl-Z/Shift-Ctrl-Z, numpad entry and MMB navigation stay available.
+Bindings are read when starting the next bevel.
+
+
+## Stack History
+
+- Enable Stack History, then apply a polygon stack to save it. Six distinct recipes are kept, newest first.
+- While idle, **Shift + wheel down** enters history; **Shift + wheel up** returns
+  toward **Current** at the top. No wrapping. The modifier is configurable.
+- Every notch previews the recipe on your current source faces. The header and
+  optional value bubble display its position.
+- **Esc** returns to Current, including its stage selection and stroke history.
+- Start an adjustment to adopt the preview. The displaced nonempty Current is
+  saved, and Undo can undo the edit, then adoption.
+- **B / Enter** applies a historical preview directly, also saving Current.
+- **Ctrl-Z / Shift-Ctrl-Z** while browsing restore Current and undo/redo it in
+  the same keypress. Browsing itself never enters adjustment Undo.
+- Duplicate recipes move to newest. A seventh distinct recipe drops the oldest.
+- History is shared across objects and files in this Blender session; geometry
+  Undo does not erase it. No recipes are written into the blend file.
+- Recipes preserve dimensions, stage options and shape values. Material names
+  map existing destination slots; missing names inherit with a notification.
+- Wheel browsing stays inactive during drags, latched adjustments, number entry,
+  popups and All Stages holds. Plain wheel navigation stays available.
+
+
+## Grouped adjustment gizmos
+
+- Profile amount / bias share a group (D/F).
+- Segment spacing / center bias / slice count share Spacing (S/C/RMB drag).
+- Bend angle / direction share Bend (V/Z).
+- Twist has its own ring (T).
+- Inset / extrusion and Edge amount / support keep their familiar paired handles.
+
+Groups appear on press and remain during a tap-engaged adjustment. The active
+control is highlighted. Click a related handle and drag horizontally to switch;
+a short click on a shape handle tap-engages it. Clicking empty space confirms.
+Count handles are click-drag controls; a plain click never applies the bevel.
+Group titles show Current Stage, Selected Stages or All Stages. Stage Selection
+and Stack History remain scope/history indicators. Color/size/opacity use the
+existing Gizmo preferences, and the master checkbox hides both ordinary and
+grouped handles. Only supported, enabled controls are shown. Physical remaps,
+reset, snapping, internal Undo and cross-editor drag capture remain shared.

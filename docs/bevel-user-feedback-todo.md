@@ -17,3 +17,16 @@ Reported by XenWildman and discussed with guidance from Morris.
   - Investigate respecting the header toggle, modifier behavior and selected snap targets together. Define how geometry references determine constrained extrusion, inset and bevel amounts.
   - Morris considers this valid feedback but chose to defer the work. Pro is a possible future placement, pending workshop.
   - Reference video supplied by Morris, [snapping_feedback.mp4](<D:/downloads 2021/snapping_feedback.mp4>).
+
+## Information and native tool identity — 2026-12-09
+
+- [x] Replace the cramped viewport-header information with shorter contextual
+  shortcut hints in Blender's bottom status bar. Keep values in cursor bubbles
+  and expanded information in the optional Feedback Panel. Use actual bindings;
+  yield hints to other editors/popups and clear them when the operation ends.
+- [ ] Workshop Modest Bevel as a native workspace tool. Parked while improving
+  information display. Define B activation, clicks before/after an operation,
+  Apply/Cancel persistence, switching tools, workspace/mode changes and cleanup.
+  A toolbar entry is the supported registration route; there is no documented
+  hide flag. Investigate a hidden entry only if it can avoid internal APIs.
+  Tool identity alone does not grant modal input ownership or improve geometry speed.

@@ -16,6 +16,8 @@ def run():
     bpy.ops.preferences.addon_enable(module='modest_bevel')
     from modest_bevel import polygon_bevel as poly, edge_bevel as edge, bevel_numbers as num, bevel_readout, bevel_gestures as gestures, bevel_viewport as viewport
     prefs = bpy.context.preferences.addons['modest_bevel'].preferences
+    from tests.bevel_fixture import enable_features
+    enable_features(prefs)
     prefs.automatic_update_checks = False
     prefs.polygon_bevel = prefs.edge_bevel = prefs.vertex_bevel = True
     prefs.bevel_controls = 'PRO'
@@ -155,6 +157,9 @@ def run():
     text('20mm')
     assert math.isclose(tool.shift,.02,rel_tol=1e-5)
     assert 'mm' in bevel_readout.label(tool,context,'shift') and tool.cursor_readout
+    # Keep real focus inside the disposable viewport during this drawing tick;
+    # leaving it deliberately closes numeric entry now.
+    context.window.cursor_warp(context.region.x+40, context.region.y+40)
     yield  # Actually draw the bubble with the ordinary drag readout disabled.
     accept()
     assert not gestures.gizmo_hidden(tool)
@@ -220,10 +225,11 @@ def run():
     event('MOUSEMOVE','NOTHING',x=70)
     event(tool.action_keys['twist'],'RELEASE',x=70)
     event('SPACE','RELEASE')
-    prefs.bevel_controls = 'BASIC'
+    prefs.bevel_enable_twist = False
     event('NUMPAD_9')
-    assert tool.numeric_entry is None
-    prefs.bevel_controls = 'PRO'
+    assert tool.numeric_entry is not None  # Active tool retains its feature snapshot.
+    cancel()
+    prefs.bevel_enable_twist = True
     event('NUMPAD_9')
     text('0')
     accept()
