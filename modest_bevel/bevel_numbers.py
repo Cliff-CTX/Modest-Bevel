@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Shared numpad entry and bounded arithmetic for the live bevel tools."""
+"""Shared numeric entry and bounded arithmetic for the live bevel tools."""
 import ast
 import math
 import operator
@@ -18,6 +18,8 @@ NUMPAD = {f'NUMPAD_{i}': str(i) for i in range(10)}
 NUMPAD.update({'NUMPAD_PERIOD': '.', 'NUMPAD_MINUS': '-', 'NUMPAD_PLUS': '+',
                'NUMPAD_ASTERIX': '*', 'NUMPAD_SLASH': '/'})
 _distance_unit = None
+
+
 _number = r'(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?'
 _quantity = re.compile(r'(' + _number + r""")\s*([a-zA-Z]+|["'])?""")
 _binary = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul, ast.Div: operator.truediv}
@@ -174,20 +176,21 @@ def validate(tool, entry, value):
             raise ValueError('Segments need a whole number')
         value = rounded
     # All Stages numbers are deltas, which can be negative.
-    if (not entry['chain'] or entry.get('absolute')) and not field.hard_min <= value <= field.hard_max:
+    if (not entry['chain'] or entry.get('absolute') or entry['text'].startswith('=')) and not field.hard_min <= value <= field.hard_max:
         raise ValueError(f'Allowed range {field.hard_min:g} to {field.hard_max:g}')
     return value
 
 
 def revise(tool):
     entry = tool.numeric_entry
-    if not entry['text']:
+    expression = entry['text'].removeprefix('=')
+    if not expression:
         tool.numeric_restore(entry)
         entry['error'] = 'Type a number'
         entry['explicit'] = None
         return
     try:
-        value, explicit = calculate(entry['text'], entry['unit'], entry['scale'], entry['mode'])
+        value, explicit = calculate(expression, entry['unit'], entry['scale'], entry['mode'])
         value = validate(tool, entry, value)
     except ValueError as exc:
         entry['error'] = str(exc)
@@ -209,6 +212,11 @@ def close(tool, accept):
     tool.region.tag_redraw()
 
 
+def input_character(event):
+    char = NUMPAD.get(event.type, getattr(event, 'ascii', ''))
+    return '.' if char == ',' else char
+
+
 def handle(tool, context, event):
     if tool.popup_open:
         return None
@@ -219,10 +227,19 @@ def handle(tool, context, event):
         return {'RUNNING_MODAL'}
     entry = tool.numeric_entry
     if entry is None:
-        observe(tool)
-        if not press or key not in NUMPAD or event.ctrl or event.alt or event.oskey:
+        if not press or event.ctrl or event.alt or event.oskey:
             return None
-        target = tool.numeric_target
+        char = input_character(event)
+        if key not in NUMPAD and (not char or char not in '0123456789.-+='):
+            return None
+        activity = tool.adjustment_activity()
+        if activity and activity.latched and activity.prop:
+            target = tool.numeric_target_for(activity.prop)
+        elif key in NUMPAD or char == '=':
+            observe(tool)
+            target = tool.numeric_target
+        else:
+            return None
         if target is None or not target.valid_for(tool):
             from .bevel_gestures import bound_command
             if bound_command(context, event, '3D View', {'view3d.view_selected', 'view3d.view_all'}):
@@ -233,6 +250,9 @@ def handle(tool, context, event):
             else:
                 tool.report({'INFO'}, 'Drag a bevel control before typing')
             return {'RUNNING_MODAL'}
+        # Space may have widened the scope since the last adjustment ended.
+        if not target.chain:
+            target = tool.numeric_target_for(target.prop)
         if not tool.numeric_allowed(context, target.prop, target.chain):
             tool.report({'INFO'}, 'Enable this feature in Modest Bevel preferences to edit it')
             return {'RUNNING_MODAL'}
@@ -254,8 +274,10 @@ def handle(tool, context, event):
         entry['text'] = entry['text'][:-1]
         revise(tool)
     elif press and not (event.ctrl or event.alt or event.oskey):
-        char = NUMPAD.get(key, getattr(event, 'ascii', ''))
-        if char and all(c in """0123456789.+-*/() abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"'""" for c in char):
+        char = input_character(event)
+        if char == '=' and not entry['text']:
+            entry['text'] = '='
+        elif char and all(c in """0123456789.+-*/() abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"'""" for c in char):
             if len(entry['text']) < 128:
                 entry['text'] += char
                 revise(tool)
@@ -267,7 +289,8 @@ def label(tool):
     entry = tool.numeric_entry
     field = tool.properties.bl_rna.properties[entry['prop']]
     scope_name = 'Selected stages' if entry.get('absolute') else 'All Stages'
-    name = field.name + ((' · ' if entry.get('absolute') else ' change · ') + scope_name if entry['chain'] else '')
+    absolute = entry.get('absolute') or entry['text'].startswith('=')
+    name = field.name + ((' · ' if absolute else ' change · ') + scope_name if entry['chain'] else '')
     unit = entry['explicit'] or entry['unit']
     text = f'{name}  {entry["text"]}▏'
     if unit:

@@ -30,3 +30,13 @@ Reported by XenWildman and discussed with guidance from Morris.
   A toolbar entry is the supported registration route; there is no documented
   hide flag. Investigate a hidden entry only if it can avoid internal APIs.
   Tool identity alone does not grant modal input ownership or improve geometry speed.
+
+## Blender workflow options
+
+- [ ] Explore an optional modifier to start numeric entry so plain numpad keys
+  retain Blender view shortcuts. Cover Frame Selected, Local View, zoom, and
+  arithmetic after entry starts. Check conflicts with snapping and navigation.
+- [ ] Workshop an optional Blender-style confirmation and cancellation scheme
+  across Polygon, Edge and Vertex. Decide how to distinguish an RMB cancel
+  click from a segment or support drag, how LMB confirms alongside adjustment
+  drags, and whether Esc cancels the entire polygon stack or the current stage.

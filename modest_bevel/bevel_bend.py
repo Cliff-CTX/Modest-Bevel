@@ -5,11 +5,11 @@ from math import sin
 from mathutils import Quaternion, Vector
 
 
-def activation_segments(segments, angle, previous_angle, *, reset=False):
+def activation_segments(segments, angle, previous_angle, minimum, *, reset=False):
     """First bend supplies curvature; explicit reductions stay under user control."""
     if reset:
         return 1
-    return 8 if angle and not previous_angle and segments == 1 else segments
+    return max(segments, minimum) if angle and not previous_angle else segments
 
 
 def frames(caps, individual):

@@ -80,6 +80,20 @@ def run():
         expected=[v.co.copy() for v in mesh.vertices]
         expected_normals=[n.vector.copy() for n in mesh.corner_normals]
         ev.to_mesh_clear()
+    send('V')
+    tool.subdivision.last_seconds = .09
+    send('MOUSEMOVE','NOTHING',delta=20)
+    first = tool.batch
+    reduced = tool.subdivision.face_count
+    for dx in range(21, 52):
+        send('MOUSEMOVE','NOTHING',delta=dx)
+    assert tool.batch is first, 'Rebuilt intermediate single-stage previews'
+    angle = tool.bend_angle
+    send('V','RELEASE',delta=51)
+    assert angle == tool.bend_angle and tool.batch is not first
+    assert tool.subdivision.face_count == (reduced if globals().get('WITH_SMOOTH_MODIFIER') else reduced*4)
+    send('Z',ctrl=True);send('Z','RELEASE',ctrl=True)
+    assert not tool.bend_angle
     send('R');send('R','RELEASE')
     tool.shift=.4;tool.refresh_shape()
     send('SPACE')

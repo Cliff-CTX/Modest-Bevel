@@ -1,6 +1,6 @@
 schema_version = "1.0.0"
 id = "modest_bevel"
-version = "0.4.3"
+version = "0.4.4"
 name = "Modest Bevel"
 tagline = "Interactive polygon, edge and vertex bevel tools"
 maintainer = "Morris (Cliff-CTX)"

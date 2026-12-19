@@ -11,7 +11,7 @@ from .bevel_gestures import OperationSections, operation_section
 from .bevel_bindings import undo_requested
 from . import bevel_feedback, bevel_status, bevel_session
 from . import bevel_numbers
-from .bevel_gestures import read_shortcuts, snap_state, stroke_axis, segment_steps, snapped, bound_command, feature_enabled, property_enabled
+from .bevel_gestures import route_shortcut, read_shortcuts, snap_state, stroke_axis, segment_steps, snapped, bound_command, feature_enabled, property_enabled
 from time import monotonic
 from bpy.props import BoolProperty, EnumProperty, FloatProperty, IntProperty
 
@@ -743,6 +743,13 @@ class LiveBevel(BevelViewport):
             self.checkpoint()
         self.update_header()
 
+    def interrupt_adjustment(self):
+        self.clear_gizmo_input()
+        self.drag = None
+        self.adjustment.cancel()
+        self.checkpoint()
+        self.update_header()
+
     def handle(self, context, event):
         if (not self.sources or not self.poll(context) or context.area != self.area or
                 self.mesh_ids != {o.data.as_pointer() for o in context.objects_in_mode_unique_data}):
@@ -753,14 +760,11 @@ class LiveBevel(BevelViewport):
         numeric = bevel_numbers.handle(self, context, event)
         if numeric is not None:
             return numeric
+        routed = route_shortcut(self, context, event, polygon=False)
+        if routed is not None:
+            return routed
         key = event.type
         press = event.value == 'PRESS'
-        if key == 'MIDDLEMOUSE':
-            self.drag = None
-            self.adjustment.cancel()
-            self.checkpoint()
-            self.update_header()
-            return {'PASS_THROUGH'}
         if key == 'WINDOW_DEACTIVATE':
             self.pause_interaction(context)
             return {'RUNNING_MODAL'}
@@ -770,6 +774,12 @@ class LiveBevel(BevelViewport):
         snap_event, snap = snap_state(self.snap_modifier, event)
         if snap_event and not snap:
             self.release_snap(event)
+        if press and undo_requested(event):
+            self.interrupt_adjustment()
+            self.cursor = min(len(self.history)-1, max(0, self.cursor + (1 if event.shift else -1)))
+            self.restore(self.history[self.cursor])
+            self.refresh()
+            return {'RUNNING_MODAL'}
         profile_key = self.action_keys['profile']
         interval = context.preferences.inputs.mouse_double_click_time / 1000
         if self.drag and self.drag['key'] == profile_key:
@@ -800,28 +810,11 @@ class LiveBevel(BevelViewport):
                 self.update_header()
                 return {'RUNNING_MODAL'}
             self.adjustment.forget_tap()
-        if press and undo_requested(event):
-            self.checkpoint()
-            self.drag = None
-            self.cursor = min(len(self.history)-1, max(0, self.cursor + (1 if event.shift else -1)))
-            self.restore(self.history[self.cursor])
-            self.refresh()
-            return {'RUNNING_MODAL'}
         if press and not event.is_repeat:
             for map_name, operators in (('Screen', {'screen.redo_last'}),
-                                        ('Mesh', {'mesh.modest_bevel','mesh.modest_edge_bevel','mesh.modest_vertex_bevel','mesh.modestbevel_bevel', 'mesh.' + self.settings_operator.removesuffix('_settings')}),
-                                        ('3D View', {'view3d.rotate','view3d.move','view3d.zoom',
-                                         'view3d.dolly','view3d.view_orbit','view3d.view_pan',
-                                         'view3d.view_roll','view3d.view_axis','view3d.view_persportho',
-                                         'view3d.view_camera','view3d.view_selected','view3d.view_all'})):
+                                        ('Mesh', {'mesh.modest_bevel','mesh.modest_edge_bevel','mesh.modest_vertex_bevel','mesh.modestbevel_bevel', 'mesh.' + self.settings_operator.removesuffix('_settings')})):
                 binding = bound_command(context,event,map_name,operators)
                 if binding:
-                    if map_name == '3D View' and key not in {'LEFTMOUSE','MIDDLEMOUSE','RIGHTMOUSE'}:
-                        self.drag = None
-                        self.checkpoint()
-                        return {'PASS_THROUGH'}
-                    if map_name == '3D View':
-                        break
                     self.drag = None
                     self.checkpoint()
                     if binding.idname == 'screen.redo_last':
@@ -830,17 +823,9 @@ class LiveBevel(BevelViewport):
                     return self.finish()
         if press and key in {'RET','NUMPAD_ENTER'}:
             return self.finish()
-        mouse_buttons = {'LEFTMOUSE', 'MIDDLEMOUSE', 'RIGHTMOUSE'}
         modifiers = {'LEFT_SHIFT', 'RIGHT_SHIFT', 'LEFT_CTRL', 'RIGHT_CTRL',
                      'LEFT_ALT', 'RIGHT_ALT', 'OSKEY', 'LEFT_OSKEY', 'RIGHT_OSKEY'}
         if key in modifiers and not (snap_event and self.drag):
-            return {'PASS_THROUGH'}
-        if (key == 'MIDDLEMOUSE' or (event.alt and not (self.drag and self.snap_modifier == 'ALT') and (key in mouse_buttons or key == 'MOUSEMOVE'))
-                or key.startswith(('WHEEL', 'NDOF', 'TRACKPAD'))
-                or key in {'MOUSEROTATE', 'MOUSESMARTZOOM'}):
-            if self.drag:
-                self.checkpoint()
-                self.drag = None
             return {'PASS_THROUGH'}
         if key in {'LEFTMOUSE','RIGHTMOUSE'}:
             if press:

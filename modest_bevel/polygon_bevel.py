@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Signed polygon inset with a shaded viewport preview."""
-from .bevel_gestures import read_shortcuts, snap_state, stroke_axis, segment_steps, snapped, launch_pressed, bound_command, feature_enabled, property_enabled
+from .bevel_gestures import route_shortcut, read_shortcuts, snap_state, stroke_axis, segment_steps, snapped, launch_pressed, bound_command, feature_enabled, property_enabled
 from .bevel_bend import frames as bend_frames, bend as bend_rings, activation_segments
 from .bevel_options import StageOptions, Option
 from .bevel_adjustment import AdjustmentGesture
@@ -565,14 +565,32 @@ class MODESTBEVEL_OT_polygon_bevel(PolygonStackHistory, BevelViewport, InsetOpti
         activity=self.adjustment_activity()
         return activity.readout_property if activity else None
 
+    single_preview = None
+
+    def refresh_drag(self):
+        if self.single_preview is None:
+            self.single_preview = {'moved': True}
+        self.refresh_shape(gesture=self.single_preview)
+
+    def end_drag_preview(self):
+        gesture = self.single_preview
+        if gesture is None:
+            return
+        pending = self.cancel_stage_preview()
+        self.single_preview = None
+        if pending or gesture.get('light_preview'):
+            self.refresh_surface()
+
     def refresh_shape(self, *, gesture=None):
-        self.segments = activation_segments(self.segments, self.bend_angle, self.bend_activation_angle)
+        if self.bend_angle and not self.bend_activation_angle:
+            minimum = preferences(bpy.context).polygon_bevel_bend_segments
+            self.segments = activation_segments(self.segments, self.bend_angle, self.bend_activation_angle, minimum)
         self.bend_activation_angle = self.bend_angle
         if self.bend_angle and not self.shift:
             self.action_hint = 'Add extrusion to bend this stage'
         self.has_value = self.has_shape()
         self.adopt_stack_history(bpy.context)
-        if gesture is not None and gesture is self.chain_gesture:
+        if gesture is not None and gesture is (self.chain_gesture or self.single_preview):
             # Keep the first response immediate. Subsequent samples update the
             # actual stages now, but build only the latest preview per event burst.
             if gesture.get('preview_started'):
@@ -597,7 +615,7 @@ class MODESTBEVEL_OT_polygon_bevel(PolygonStackHistory, BevelViewport, InsetOpti
 
         def flush():
             gesture.pop('pending_preview', None)
-            if _sessions.get(mesh_key) is not self or self.chain_gesture is not gesture:
+            if _sessions.get(mesh_key) is not self or (self.chain_gesture or self.single_preview) is not gesture:
                 return
             with bpy.context.temp_override(window=self.window, area=self.area, region=self.region):
                 if bpy.context.edit_object == self.obj and self.obj.data == self.mesh:
@@ -607,7 +625,8 @@ class MODESTBEVEL_OT_polygon_bevel(PolygonStackHistory, BevelViewport, InsetOpti
         bpy.app.timers.register(flush)
 
     def cancel_stage_preview(self):
-        pending = self.chain_gesture and self.chain_gesture.pop('pending_preview', None)
+        gesture = self.chain_gesture or self.single_preview
+        pending = gesture and gesture.pop('pending_preview', None)
         if pending and bpy.app.timers.is_registered(pending):
             bpy.app.timers.unregister(pending)
         return bool(pending)
@@ -662,7 +681,6 @@ class MODESTBEVEL_OT_polygon_bevel(PolygonStackHistory, BevelViewport, InsetOpti
 
                 if depth and not walking:
                     span_points.extend(self.outline_points(caps, self.individual))
-            self.span_outline = batch_for_shader(self.shader, 'LINES', {'pos': span_points}) if span_points else None
             bm.faces.ensure_lookup_table()
             if all_rings:
                 self.set_anchor(bm, caps)
@@ -696,7 +714,7 @@ class MODESTBEVEL_OT_polygon_bevel(PolygonStackHistory, BevelViewport, InsetOpti
             self.cap_outline = self.outline_batch(caps)
             if walking and scope[1] == len(self.previous_stages):
                 span_points.extend(self.outline_points(caps, self.individual))
-                self.span_outline = batch_for_shader(self.shader, 'LINES', {'pos': span_points})
+            self.span_outline = batch_for_shader(self.shader, 'LINES', {'pos': span_points}) if span_points else None
             if walking and active_index == len(self.previous_stages):
                 active_points.extend(self.outline_points(caps, self.individual))
             self.active_stage_outline = batch_for_shader(self.shader, 'LINES', {'pos': active_points}) if active_points else None
@@ -794,7 +812,7 @@ class MODESTBEVEL_OT_polygon_bevel(PolygonStackHistory, BevelViewport, InsetOpti
                             (ACTIVE if f in active_faces else 0)|(HIDDEN if f.hide else 0))
             try:
                 limit = prefs.polygon_bevel_subdivision_limit
-                gesture = self.chain_gesture
+                gesture = self.chain_gesture or self.single_preview
                 if (gesture and gesture['moved'] and prefs.polygon_bevel_fast_stage_preview
                         and len(settings) == 1 and settings[0]['type'] == 'SUBSURF'
                         and min(limit, settings[0]['properties']['levels']) > 1):
@@ -1109,6 +1127,7 @@ class MODESTBEVEL_OT_polygon_bevel(PolygonStackHistory, BevelViewport, InsetOpti
         return {'CANCELLED'}
 
     def pause_interaction(self, context):
+        self.end_drag_preview()
         bevel_feedback.pause(self, context)
         self.clear_gizmo_input()
         if self.numeric_entry:
@@ -1133,6 +1152,14 @@ class MODESTBEVEL_OT_polygon_bevel(PolygonStackHistory, BevelViewport, InsetOpti
     def session_alive(self):
         return self.base is not None
 
+    def gizmo_input(self, context, event):
+        # Flush before a release or command can be consumed by a gizmo,
+        # promote the preview to a new stage, or switch adjustment scope.
+        if (self.single_preview and event.value in {'PRESS', 'RELEASE', 'DOUBLE_CLICK'}
+                and not event.is_repeat and not snap_state(self.snap_modifier, event)[0]):
+            self.end_drag_preview()
+        return BevelViewport.gizmo_input(self, context, event)
+
     def modal(self, context, event):
         return bevel_session.modal(self, context, event)
 
@@ -1150,9 +1177,10 @@ class MODESTBEVEL_OT_polygon_bevel(PolygonStackHistory, BevelViewport, InsetOpti
     def numeric_begin(self, prop, chain):
         selection = self.walking_scope()
         self.clear_apply_timer()
-        if self.chain_started is not None:
+        if self.chain_gesture or self.chain_started is not None:
             self.end_chain_gesture()
             self.chain_adjustment.cancel()
+        if self.chain_started is not None:
             self.chain_started = None
             self.chain_initial_prefix = ()
             self.rebuild_chain_base()
@@ -1177,12 +1205,17 @@ class MODESTBEVEL_OT_polygon_bevel(PolygonStackHistory, BevelViewport, InsetOpti
         prop = entry['prop']
         snapshot = entry['snapshot']
         if entry['chain']:
+            if entry['text'].startswith('='):
+                self.change_chain(snapshot, prop, value, absolute=True)
+                return
             if snapshot.get('selection'):
                 owner = snapshot['selection'][1] if prop.startswith('cage_') else len(snapshot['states'])-1-self.stage_selection.cursor
                 state = snapshot['effective'][owner]
                 first,last = snapshot['selection']
                 if prop == 'bend_angle':
-                    initial = sum(s[4][Option.BEND_ANGLE] for s in snapshot['effective'][first:last+1])
+                    # Explicit numeric entry sets a total arc across the selection.
+                    self.change_chain_bend(snapshot, prop, value, False, absolute=True)
+                    return
                 elif prop == 'bend_direction':
                     initial = snapshot['effective'][first][4][Option.BEND_DIRECTION]
                 else:
@@ -1450,15 +1483,15 @@ class MODESTBEVEL_OT_polygon_bevel(PolygonStackHistory, BevelViewport, InsetOpti
         self.refresh_shape()
         return True
 
-    def change_chain(self, gesture, prop, delta, reset=False):
+    def change_chain(self, gesture, prop, delta, reset=False, *, absolute=False):
         # Work from the gesture baseline so reversing a drag also reverses clamping.
-        if prop in {'bend_angle', 'bend_direction'}:
-            self.change_chain_bend(gesture, prop, delta, reset)
-            return
-        if not delta and not reset:
+        if not delta and not reset and not absolute:
             self.previous_stages = list(gesture['prefix'])
             self.restore_settings(gesture['states'][-1])
             self.refresh_shape(gesture=gesture)
+            return
+        if prop in {'bend_angle', 'bend_direction'}:
+            self.change_chain_bend(gesture, prop, delta, reset, absolute=absolute)
             return
         updated = []
         for i, (raw, effective) in enumerate(zip(gesture['states'], gesture['effective'])):
@@ -1476,27 +1509,27 @@ class MODESTBEVEL_OT_polygon_bevel(PolygonStackHistory, BevelViewport, InsetOpti
             if cage:
                 index = tuple(InsetOptions.__annotations__).index(prop)
                 default = 1 if prop=='cage_segments' else 0
-                value = default if reset else options[index] + delta
+                value = default if reset else (0 if absolute else options[index]) + delta
                 field = self.properties.bl_rna.properties[prop]
                 opts[index] = max(field.hard_min, min(field.hard_max, value))
                 opts[Option.JOIN_BANDS] = ','.join(str(state[2]) for state in reversed(gesture['effective'][scope[0]:scope[1]]))
                 opts[Option.PROFILE_MODE] = 'CAGE'
             elif prop in {'shift','inset'}:
                 original = inset if prop == 'inset' else shift
-                value = 0 if reset else original + delta
+                value = 0 if reset else (0 if absolute else original) + delta
                 if prop == 'inset':
                     inset = value
                 else:
                     shift = value
             elif prop == 'segments':
-                segments = 1 if reset else max(1, min(MAX_SEGMENTS, effective[2] + delta))
+                segments = 1 if reset else max(1, min(MAX_SEGMENTS, (0 if absolute else effective[2]) + delta))
                 opts[Option.SLICE_COUNTS] = ''
                 if opts[Option.PROFILE_MODE] == 'CAGE':
                     opts[Option.CAGE_SEGMENTS] = segments
             else:
                 index = {'profile':Option.PROFILE, 'twist':Option.TWIST, 'profile_bias':Option.PROFILE_BIAS, 'segment_bias':Option.SEGMENT_BIAS, 'mirrored_bias':Option.MIRRORED_BIAS}[prop]
                 limits = {'profile_bias':1, 'segment_bias':2, 'mirrored_bias':2}
-                value = 0 if reset else effective[4][index] + delta
+                value = 0 if reset else (0 if absolute else effective[4][index]) + delta
                 if prop in limits:
                     value = max(-limits[prop], min(limits[prop], value))
                 opts[index] = value
@@ -1517,34 +1550,29 @@ class MODESTBEVEL_OT_polygon_bevel(PolygonStackHistory, BevelViewport, InsetOpti
                 self.set_options(opts)
         self.refresh_shape(gesture=gesture)
 
-    def change_chain_bend(self, gesture, prop, delta, reset):
+    def change_chain_bend(self, gesture, prop, delta, reset, *, absolute=False):
         first, last = gesture.get('selection') or (0, len(gesture['states'])-1)
         states = gesture['effective']
         total_length = sum(abs(s[1]) for s in states[first:last+1])
-        total_angle = 0. if reset and prop == 'bend_angle' else sum(s[4][Option.BEND_ANGLE] for s in states[first:last+1])
-        if prop == 'bend_angle' and not reset:
-            total_angle += delta
-        direction = states[first][4][Option.BEND_DIRECTION]
-        if prop == 'bend_direction':
-            direction = 0. if reset else direction+delta
         if not total_length and prop == 'bend_angle' and not reset:
             self.action_hint = 'Add extrusion to bend this selection'
             self.header()
             return
         # Replace the in-progress checkpoint on each move, keeping earlier gestures.
         self.previous_stages = list(gesture['prefix'])
-        twist = 0.
+        minimum = preferences(bpy.context).polygon_bevel_bend_segments
         for i in range(first, last+1):
             state = list(gesture['states'][i])
-            opts = list(states[i][4])
-            previous_angle = opts[Option.BEND_ANGLE]
-            opts[Option.BEND_ANGLE] = total_angle * abs(state[1])/total_length if total_length else 0.
-            opts[Option.BEND_DIRECTION] = direction-twist
+            opts = list(state[4])
             if prop == 'bend_angle':
-                state[2] = activation_segments(state[2], opts[Option.BEND_ANGLE], previous_angle, reset=reset)
+                previous_angle = opts[Option.BEND_ANGLE]
+                baseline = 0. if absolute else previous_angle
+                opts[Option.BEND_ANGLE] = 0. if reset else baseline + delta * abs(state[1])/total_length
+                state[2] = activation_segments(state[2], opts[Option.BEND_ANGLE], previous_angle, minimum, reset=reset)
                 if reset:
                     opts[Option.SLICE_COUNTS] = ''
-            twist += opts[Option.TWIST]
+            else:
+                opts[Option.BEND_DIRECTION] = 0. if reset else (0. if absolute else opts[Option.BEND_DIRECTION]) + delta
             state[4] = tuple(opts)
             self.store_selection_state(i, tuple(state))
         self.refresh_shape(gesture=gesture)
@@ -1558,6 +1586,52 @@ class MODESTBEVEL_OT_polygon_bevel(PolygonStackHistory, BevelViewport, InsetOpti
         if refresh and gesture and (pending or gesture.get('light_preview')):
             self.refresh_surface()
 
+    def start_local_shaping(self, context, key):
+        action = self.key_actions[key]
+        prop = self.adjusted_property(key)
+        sensitivity = preferences(context).bevel_sensitivity/100
+        if action in {'twist','bend_angle','bend_direction'}:
+            scale = radians(.5) * sensitivity / context.preferences.system.ui_scale
+        elif self.in_cage() or action in {'segment_bias','mirrored_bias'} or (self.join_bands and action == 'profile_bias'):
+            scale = sensitivity / (150 * context.preferences.system.ui_scale)
+        elif self.key_actions[key] == 'profile':
+            scale = self.local_units_per_pixel(context) if self.join_bands or self.segments > 1 else 0
+        else:
+            scale = sensitivity / (150 * context.preferences.system.ui_scale) if self.segments > 1 else 0
+        self.held_adjustment = (key, getattr(self, prop), scale)
+
+    def take_shaping(self):
+        # Keep the physical hold or tap latch across a change of scope.
+        if self.chain_gesture and self.chain_gesture['key'] in self.key_actions:
+            active = self.chain_adjustment
+            self.end_chain_gesture(refresh=False)
+            self.chain_adjustment = AdjustmentGesture()
+        elif self.held_adjustment:
+            active = self.adjustment
+            self.adjustment = AdjustmentGesture()
+            self.held_adjustment = None
+        else:
+            return None
+        active.forget_tap()
+        active.can_latch = False
+        return active
+
+    def resume_shaping(self, context, event, active):
+        if active is None:
+            return
+        active.rebase(event)
+        key = active.key
+        if self.chain_started is None and not self.stage_selection.active:
+            self.adjustment = active
+            self.start_local_shaping(context, key)
+            return
+        self.chain_used = True
+        self.chain_adjustment = active
+        self.chain_gesture = dict(self.selection_snapshot(), key=key, prop=self.key_actions[key],
+                                  x=active.x, y=active.y, moved=False, delta=0,
+                                  unit=self.local_units_per_pixel(context),
+                                  scale=context.preferences.system.ui_scale)
+
     def chain_input(self, context, event):
         walking = self.stage_selection.active and self.chain_started is None
         key, press = event.type, event.value == 'PRESS'
@@ -1566,6 +1640,7 @@ class MODESTBEVEL_OT_polygon_bevel(PolygonStackHistory, BevelViewport, InsetOpti
         if key == self.action_keys['all_stages'] and press and self.chain_started is None:
             if event.ctrl or event.shift or event.alt or event.oskey or self.join_bands:
                 return None
+            active = self.take_shaping()
             self.checkpoint()
             self.chain_started, self.chain_used = now, False
             self.chain_initial_prefix = tuple(self.previous_stages)
@@ -1575,11 +1650,13 @@ class MODESTBEVEL_OT_polygon_bevel(PolygonStackHistory, BevelViewport, InsetOpti
             self.drag_counts = []
             self.drag = self.segment_drag = self.handle_drag = self.held_adjustment = None
             self.refresh_shape()
+            self.resume_shaping(context, event, active)
             return {'RUNNING_MODAL'}
         if self.chain_started is None and not walking:
             return None
         if not walking and key == self.action_keys['all_stages'] and event.value == 'RELEASE':
             tap = key == self.action_keys['all_stages'] and not self.chain_used and now-self.chain_started <= interval
+            active = self.take_shaping()
             self.end_chain_gesture(refresh=False)
             self.chain_adjustment.cancel()
             self.chain_started = None
@@ -1587,6 +1664,7 @@ class MODESTBEVEL_OT_polygon_bevel(PolygonStackHistory, BevelViewport, InsetOpti
                 self.rebuild_chain_base()
             self.chain_initial_prefix = ()
             self.refresh_shape()
+            self.resume_shaping(context, event, active)
             if tap:
                 for name in ('Mesh','Object Non-modal','3D View','3D View Generic','Window','Frames'):
                     binding = bound_command(context, event, name)
@@ -1604,10 +1682,6 @@ class MODESTBEVEL_OT_polygon_bevel(PolygonStackHistory, BevelViewport, InsetOpti
         if key == self.action_keys['all_stages']:
             return {'RUNNING_MODAL'}
         g = self.chain_gesture
-        if not g and ((event.alt and key in {'LEFTMOUSE','RIGHTMOUSE','MOUSEMOVE'}) or
-                      key in {'MIDDLEMOUSE','WHEELUPMOUSE','WHEELDOWNMOUSE'}):
-            self.chain_used = True
-            return {'PASS_THROUGH'}
         shaping = bool(g and g['key'] in self.key_actions)
         if shaping:
             outcome = self.chain_adjustment.handle(
@@ -1765,6 +1839,22 @@ class MODESTBEVEL_OT_polygon_bevel(PolygonStackHistory, BevelViewport, InsetOpti
         bpy.app.timers.register(invoke_bound)
         return status
 
+    def interrupt_adjustment(self):
+        self.clear_gizmo_input()
+        self.end_drag_preview()
+        self.clear_apply_timer()
+        self.end_chain_gesture()
+        self.chain_adjustment.cancel()
+        self.chain_tap = None
+        if self.chain_started is not None:
+            self.chain_used = True
+        self.checkpoint()
+        self.drag = self.segment_drag = self.handle_drag = self.held_adjustment = None
+        self.adjustment.cancel()
+        self.last_click = self.click_origin = None
+        self.await_axis_press = True
+        self.header()
+
     def handle(self, context, event):
         if (self.base is None or not self.poll(context) or context.edit_object != self.obj or
                 context.edit_object.data != self.mesh or context.area != self.area):
@@ -1778,6 +1868,11 @@ class MODESTBEVEL_OT_polygon_bevel(PolygonStackHistory, BevelViewport, InsetOpti
         numeric = bevel_numbers.handle(self, context, event)
         if numeric is not None:
             return numeric
+        if self.popup_open:
+            return {'RUNNING_MODAL'}
+        routed = route_shortcut(self, context, event, polygon=True)
+        if routed is not None:
+            return routed
         if press and self.action_hint and not event.is_repeat:
             self.action_hint = ''
             self.header()
@@ -1811,22 +1906,6 @@ class MODESTBEVEL_OT_polygon_bevel(PolygonStackHistory, BevelViewport, InsetOpti
             self.axis = axis = None
             self.drag = self.handle_drag = None
             self.await_axis_press = True
-        if self.popup_open:
-            return {'RUNNING_MODAL'}
-        if key == 'MIDDLEMOUSE':
-            self.clear_apply_timer()
-            self.end_chain_gesture()
-            self.chain_adjustment.cancel()
-            self.chain_tap = None
-            if self.chain_started is not None:
-                self.chain_used = True
-            self.checkpoint()
-            self.drag = self.segment_drag = self.handle_drag = self.held_adjustment = None
-            self.adjustment.cancel()
-            self.last_click = None
-            self.await_axis_press = True
-            self.header()
-            return {'PASS_THROUGH'}
         if key == 'WINDOW_DEACTIVATE':
             self.pause_interaction(context)
             return {'RUNNING_MODAL'}
@@ -1877,7 +1956,7 @@ class MODESTBEVEL_OT_polygon_bevel(PolygonStackHistory, BevelViewport, InsetOpti
                 before = getattr(self, prop)
                 setattr(self, prop, value)
                 if getattr(self, prop) != before:
-                    self.refresh_shape()
+                    self.refresh_drag()
                 return {'RUNNING_MODAL'}
             elif outcome == 'WAIT':
                 return {'RUNNING_MODAL'}
@@ -1923,16 +2002,7 @@ class MODESTBEVEL_OT_polygon_bevel(PolygonStackHistory, BevelViewport, InsetOpti
                 self.action_hint = 'Adjust inset or extrusion to see ring spacing'
             if self.action_hint:
                 self.header()
-            sensitivity = preferences(context).bevel_sensitivity/100
-            if action in {'twist','bend_angle','bend_direction'}:
-                scale = radians(.5) * sensitivity / context.preferences.system.ui_scale
-            elif self.in_cage() or action in {'segment_bias','mirrored_bias'} or (self.join_bands and action == 'profile_bias'):
-                scale = sensitivity / (150 * context.preferences.system.ui_scale)
-            elif self.key_actions[key] == 'profile':
-                scale = self.local_units_per_pixel(context) if self.join_bands or self.segments > 1 else 0
-            else:
-                scale = sensitivity / (150 * context.preferences.system.ui_scale) if self.segments > 1 else 0
-            self.held_adjustment = (key, getattr(self, prop), scale)
+            self.start_local_shaping(context, key)
             return {'RUNNING_MODAL'}
         if press:
             km = context.window_manager.keyconfigs.user.keymaps.get('Screen')
@@ -1979,10 +2049,10 @@ class MODESTBEVEL_OT_polygon_bevel(PolygonStackHistory, BevelViewport, InsetOpti
                     if counts != self.last_drag_counts:
                         self.change_slices(counts)
                         self.last_drag_counts = counts
-                        self.refresh_shape()
+                        self.refresh_drag()
                 elif count != getattr(self,prop):
                     setattr(self,prop,count)
-                    self.refresh_shape()
+                    self.refresh_drag()
             if key == 'RIGHTMOUSE' and event.value == 'RELEASE':
                 self.segment_drag = None
                 if not self.segment_moved:
@@ -2068,14 +2138,6 @@ class MODESTBEVEL_OT_polygon_bevel(PolygonStackHistory, BevelViewport, InsetOpti
                 self.header()
             return {'RUNNING_MODAL'}
         if press and event.type not in {'LEFTMOUSE', 'MIDDLEMOUSE', 'RIGHTMOUSE'}:
-            frame = bound_command(context,event,'3D View',{'view3d.view_all','view3d.view_selected'})
-            if frame:
-                self.drag = self.handle_drag = None
-                self.checkpoint()
-                if self.masked:
-                    self.frame_source(frame)
-                    return {'RUNNING_MODAL'}
-                return {'PASS_THROUGH'}
             keymaps = context.window_manager.keyconfigs.user.keymaps
             for name in ('Mesh', 'Object Non-modal', '3D View'):
                 km = keymaps.get(name)
@@ -2089,10 +2151,6 @@ class MODESTBEVEL_OT_polygon_bevel(PolygonStackHistory, BevelViewport, InsetOpti
                               ), None) if km else None
                 if binding:
                     return self.handoff(context, binding)
-        if key in {'WHEELUPMOUSE', 'WHEELDOWNMOUSE'} or (event.alt and not (self.drag and self.snap_modifier == 'ALT')):
-            if axis:
-                self.drag = None
-            return {'PASS_THROUGH'}
         if key == 'LEFTMOUSE':
             if axis is None and (event.value == 'RELEASE' or not (event.ctrl or event.alt or event.shift or event.oskey)):
                 last = getattr(self, 'last_click', None)
@@ -2183,7 +2241,7 @@ class MODESTBEVEL_OT_polygon_bevel(PolygonStackHistory, BevelViewport, InsetOpti
                 self.shift = snapped(context, 'shift', value) if snap else value
             if (self.inset, self.shift) != before:
                 self.last_mouse_axis = 'inset' if self.inset != before[0] else 'shift'
-                self.refresh_shape()
+                self.refresh_drag()
         return {'RUNNING_MODAL'}
 
     def release_snap(self, event):
@@ -2260,7 +2318,8 @@ class MODESTBEVEL_OT_polygon_bevel_settings(OperationSections, InsetOptions, bpy
         layout_changed = self.layout_changed()
         self.wall_material = min(self.wall_material, len(session.obj.material_slots)-1)
         if not session.stage_selection.active:
-            self.segments = activation_segments(self.segments, self.bend_angle, session.bend_angle)
+            self.segments = activation_segments(self.segments, self.bend_angle, session.bend_angle,
+                                                preferences(context).polygon_bevel_bend_segments)
         state = (self.inset, self.shift, self.segments, self.individual, self.inset_options(),
                  self.has_shape())
         if session.stage_selection.active:

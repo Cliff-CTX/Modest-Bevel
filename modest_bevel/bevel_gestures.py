@@ -344,6 +344,9 @@ def draw_features(layout, prefs, context):
         if feature == 'profile':
             body.prop(prefs,'edge_bevel_profile',text='Edge Profile Default')
             body.prop(prefs,'vertex_bevel_profile',text='Vertex Profile Default')
+        elif feature == 'bend':
+            body.prop(prefs, 'polygon_bevel_bend_segments')
+            body.label(text='0 keeps the existing segment count.')
         elif feature == 'support':
             body.label(text='Edge Bevel · Vertical drag with the Segments button')
             body.prop(prefs,'bevel_key_segments')
@@ -407,11 +410,74 @@ def launch_pressed(context, event):
                              for mod in ('ctrl','shift','alt','oskey'))) for item in km.keymap_items))
 
 
-def bound_command(context, event, map_name, commands=None):
+def bound_command(context, event, map_name, commands=None, *, value='PRESS'):
     km = context.window_manager.keyconfigs.user.keymaps.get(map_name)
     if km:
         return next((item for item in km.keymap_items if item.active and
                      (commands is None or item.idname in commands) and item.type == getattr(event,'original_type',event.type)
-                     and item.value in {'ANY', 'PRESS'} and item.key_modifier == 'NONE'
+                     and item.value in {'ANY', value} and item.key_modifier == 'NONE'
                      and (item.any or all(getattr(item, mod) in {-1, getattr(event, mod)}
                                          for mod in ('ctrl','shift','alt','oskey')))), None)
+
+
+_FRAME = {'view3d.view_selected', 'view3d.view_all'}
+_NAVIGATION = _FRAME | {
+    'view3d.rotate', 'view3d.move', 'view3d.zoom', 'view3d.dolly',
+    'view3d.view_orbit', 'view3d.view_pan', 'view3d.view_roll',
+    'view3d.view_axis', 'view3d.view_persportho', 'view3d.view_camera',
+    'view3d.view_center_cursor', 'view3d.view_center_pick', 'view3d.zoom_border',
+}
+
+
+def only_modifier(event, modifier):
+    return all(getattr(event, name) == (modifier.lower() == name)
+               for name in ('shift', 'ctrl', 'alt', 'oskey'))
+
+
+def route_shortcut(tool, context, event, *, polygon):
+    # Numeric entry and stack history have first refusal. Always deliver
+    # adjustment releases even if the user pressed Snap during the drag.
+    key = event.type
+    physical = getattr(event, 'original_type', key)
+    if (physical in {'MIDDLEMOUSE', 'MOUSEROTATE', 'MOUSESMARTZOOM', 'NDOF_MOTION'}
+            or physical.startswith(('WHEEL', 'TRACKPAD'))):
+        tool.interrupt_adjustment()
+        return {'PASS_THROUGH'}
+    if (event.value not in {'PRESS', 'DOUBLE_CLICK'} or physical.startswith('TIMER')
+            or physical.endswith(('_SHIFT', '_CTRL', '_ALT', 'OSKEY'))
+            or bevel_bindings.undo_requested(event)):
+        return None
+    modified = event.ctrl or event.shift or event.alt or event.oskey
+    if event.is_repeat and key in tool.key_actions:
+        # A held key can keep repeating after navigation ended the stroke.
+        return {'RUNNING_MODAL'}
+    if modified and polygon:
+        if key == 'LEFTMOUSE' and only_modifier(event, tool.fresh_modifier):
+            return None
+        if (key in {'UP_ARROW', 'DOWN_ARROW'} and tool.enabled_features['stage_selection']
+                and only_modifier(event, tool.extend_modifier)):
+            return None
+    if not modified:
+        if key in {'LEFTMOUSE', 'RIGHTMOUSE', 'RET', 'ESC'}:
+            return None
+        if key in tool.key_actions and (polygon or key == tool.action_keys['profile']):
+            return None
+        if polygon and key in {'I', 'R', 'BACK_SPACE', 'SPACE', 'UP_ARROW', 'DOWN_ARROW'}:
+            return None
+    if modified and (launch_pressed(context, event)
+                     or bound_command(context, event, 'Screen', {'screen.redo_last'})):
+        return None
+    binding = bound_command(context, event, '3D View', _NAVIGATION, value=event.value)
+    if binding:
+        tool.interrupt_adjustment()
+        if polygon and binding.idname in _FRAME and tool.masked:
+            tool.frame_source(binding)
+            return {'RUNNING_MODAL'}
+        return {'PASS_THROUGH'}
+    if not modified:
+        return None
+    mesh = bound_command(context, event, 'Mesh', value=event.value)
+    if not event.is_repeat and mesh and mesh.idname.startswith(('mesh.', 'transform.')):
+        result = tool.finish(context, True) if polygon else tool.finish()
+        return result | {'PASS_THROUGH'}
+    return {'RUNNING_MODAL'}

@@ -2,6 +2,8 @@ MODEST BEVEL - QUICKSTART
 ========================
 
 SHAPING KEYS
+- Tap a shaping key and type immediately using the number row or numpad.
+  In degree mode, V, 45, Enter bends the current extrusion 45 degrees.
 - Tap a key, then move the mouse. LMB or the same key confirms.
 - Alternatively, hold the key and move; release to stop.
 - Double-tap resets that property.
@@ -17,7 +19,9 @@ START BEVELING
 - B / Enter / RMB click: apply.
 - Esc: cancel the current stage; Polygon keeps earlier stages.
 - Ctrl-Z / Shift-Ctrl-Z: undo/redo while bevel stays active.
-- MMB / wheel: navigate normally.
+- MMB, wheel, trackpad or 3D mouse motion: navigate and keep bevel active.
+  Navigation ends the current drag. Start a new drag to continue.
+- Modified mesh shortcuts such as Ctrl-I apply the bevel and run the command.
 
 BUILD A POLYGON STACK
 - R: repeat the current stage and its settings.
@@ -34,6 +38,9 @@ Enable these sections in Preferences > Add-ons > Modest Bevel first.
 - Z - Center Bias: gather slices toward the middle or both ends.
 - T - Twist: rotate along the extrusion.
 - V / C - Bend: adjust angle / direction.
+  Across stages, V adds angle by extrusion length. C rotates existing directions together.
+  Bend > Automatic Bend Segments sets the starting minimum (8 by default,
+  24 maximum). Set it to 0 to keep your current segments.
 - RMB drag up/down - Support Edge: adjust support beside an edge bevel.
 Curved profiles and spacing need extra segments.
 
@@ -41,6 +48,8 @@ EDIT AND REUSE STACKS
 - Up / Down - Stage Selection: walk stages; Shift extends the selection.
   Adjustments and resets affect the selected range.
 - Hold Space - All Stages: temporarily adjust the whole stack.
+  Press Space mid-adjustment to include every stage. Release Space to continue
+  on the original stage or selection.
 - Shift + wheel - Stack History: down browses saved stacks; up returns
   toward Current.
 - Esc while browsing: restore Current. Edit a preview to adopt it,
@@ -52,6 +61,8 @@ PRECISION AND PREFERENCES
 - Ctrl while adjusting: snap to increments.
 - Numpad after adjusting: enter values, units or math for the last-used control,
   such as 20mm or 25/2.
+- Hold Space and use the numpad to change the last control across all stages.
+  Type 5 to add 5 or =5 to set 5. For Bend, =45 sets the total arc.
 - Enter / Esc while typing: accept / restore the previous value.
 - F9: live settings, or use your Adjust Last Operation shortcut.
 - Feature sections contain their shortcuts. Core Bevel holds global

@@ -10,6 +10,10 @@ class MODESTBEVEL_Preferences(bevel_feedback.FeedbackPreferences, update_ui.Upda
                              edge_bevel.EdgeBevelDefaults, bpy.types.AddonPreferences):
     bl_idname = __package__
 
+    polygon_bevel_bend_segments: IntProperty(
+        name='Automatic Bend Segments', default=8, min=0, max=24,
+        description='Minimum segments when a bend starts. Set to 0 to keep the existing count')
+
     bevel_cursor_value: BoolProperty(name='Show Value Near Cursor', default=True,
             description='Follow the pointer with the current bevel value during adjustments')
     polygon_bevel: BoolProperty(name='Modo Polygon Bevel (Beta)', default=True, update=polygon_bevel.on_preference_changed,
@@ -48,7 +52,7 @@ class MODESTBEVEL_Preferences(bevel_feedback.FeedbackPreferences, update_ui.Upda
             update=bevel_gestures.redraw_gizmos,
             description='Maximum subdivision level for the temporary preview. The actual modifier and applied result keep their own levels')
     polygon_bevel_fast_stage_preview: BoolProperty(name='Adaptive Stage Preview', default=True,
-            description='For slow Subdivision-only previews, use level 1 while adjusting selected or all stages. Restore preview quality on release')
+            description='For slow Subdivision-only previews, use level 1 during polygon drags. Restore preview quality on release')
     polygon_bevel_clean_overlap: BoolProperty(name='Clean Overlap Preview', default=True, update=bevel_gestures.redraw_gizmos,
             description='Stabilize coincident preview surfaces, favoring newer stages and the cap. Geometry and wire depth stay unchanged')
     polygon_bevel_overlap_strength: FloatProperty(name='Overlap Separation', default=1., min=.25, max=8., precision=2,

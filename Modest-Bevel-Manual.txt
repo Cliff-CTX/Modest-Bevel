@@ -1,11 +1,11 @@
-MODEST BEVEL 0.4.3 BETA
+MODEST BEVEL 0.4.4 BETA
 =======================
 Interactive polygon, edge and vertex beveling for Blender 5.2.3 or newer.
 
 INSTALL
 -------
 Preferences > Get Extensions > menu > Install from Disk.
-Choose modest_bevel-0.4.3.zip, then enable Modest Bevel.
+Choose modest_bevel-0.4.4.zip, then enable Modest Bevel.
 Settings: Preferences > Add-ons > Modest Bevel.
 The Help button at the bottom opens this offline guide in your text viewer.
 Updating from 0.2.0: install this ZIP manually using Install from Disk.
@@ -33,7 +33,12 @@ B / Enter / RMB click     Apply the bevel.
 Esc                       Cancel the current operation. Polygon keeps earlier
                           completed stages in the current stack.
 Ctrl-Z / Shift-Ctrl-Z     Undo / redo adjustments while the tool stays active.
-MMB / wheel               Normal viewport navigation.
+MMB / wheel               Navigate while keeping bevel active.
+Trackpad and 3D mouse motion also interrupt the current drag. Start another
+drag to continue. View shortcuts use your 3D View keymap. Active bevel keys,
+numeric entry and enabled Stack History gestures take priority.
+Modified Mesh shortcuts for mesh and transform operators, such as Ctrl-I
+or Shift-D, apply the bevel before Blender handles the command.
 Ctrl during adjustment    Increment snapping. Release retains the snapped value.
 F9                        Live numeric settings (or your Adjust Last Operation key).
 
@@ -64,7 +69,8 @@ Twist:
 Bend:
   V                       Bend angle.
   C                       Bend direction. Ctrl-Z remains Undo.
-  First bend supplies 8 segments when starting at one. You can reduce them.
+  Bend > Automatic Bend Segments sets a starting minimum from 0 to 24.
+  The default is 8. Zero keeps your current count. You can reduce it after bending.
   Double-V resets angle and segments to one. Double-C resets direction.
 
 Support Edge:
@@ -73,15 +79,25 @@ Support Edge:
 Stage Selection:
   Up / Down               Walk Polygon stages, selecting one at a time.
   Shift-Up / Shift-Down   Extend or shrink a contiguous selection.
-  Adjustments and resets affect selected stages. Selected bends form one arc.
+  Adjustments and resets affect selected stages. For selections and All Stages,
+  V shares the extra angle by extrusion length. C rotates each direction equally.
+  Returning to the drag origin restores the starting shape. Typing a selected
+  bend angle sets a total arc distributed by extrusion length.
 
 All Stages:
   Hold Space + gesture    Adjust the whole Polygon stack temporarily.
+  During shaping, press Space to adjust all stages from the current mouse
+  position. Release Space first to continue on the original stage or selection.
+  Each edited scope is a separate Undo step. Tap-engaged controls work too.
   Space + double-tap      Reset that property across the whole stack.
   Tapping Space hands off to your normal Space binding after applying.
 
 SHAPING GESTURES
 ----------------
+Tap any enabled shaping key and type a value with the number row or numpad.
+For example, tap V, type 45 and press Enter to set Bend to 45 degrees in
+degree mode. Esc restores the starting value. This also works for Profile
+on edges and vertices. Outside a shaping adjustment, use the numpad as usual.
 Tap a shaping key, then move the mouse; LMB or the same key confirms.
 Alternatively hold the key and move; release stops adjustment.
 Double-tap the key to reset its value in the current scope.
@@ -111,6 +127,12 @@ NUMBERS, UNITS AND MATH
 ----------------------
 After an adjustment, start typing with the numpad. Once entry is active,
 either number row works. Entry edits the last-used control in the current scope.
+Hold Space and start a number on the numpad to adjust the last control across
+all stages. Plain numbers add a change in All Stages. A leading = sets an
+absolute value. For example, =-45 sets each twist to -45 degrees. For Bend,
+=45 sets a total of 45 degrees shared by extrusion length. With arrow-selected
+stages, = sets matching values across the selection. Plain single-stage
+numbers still set the current value.
 Examples: 25mm, 2cm, 1in, 25/2, (20+5)*2, 20mm+1cm.
 Enter accepts the number and keeps bevel active. Esc restores the prior value.
 Backspace edits the expression. Angles follow Blender's angle units.
@@ -153,7 +175,7 @@ SUBDIVISION PREVIEW
 Polygon can show supported native modifier stacks while retaining its control cage.
 Appearance > Polygon Surface: Modifier Preview and Preview Level Limit.
 Adaptive Stage Preview is on by default. When Subdivision is the only visible
-modifier and its preview takes over 33 ms, selected-stage and Space adjustments
+modifier and its preview takes over 33 ms, single-stage, selected-stage and Space adjustments
 temporarily use level 1. Ending the adjustment restores the usual preview limit.
 Disable this option to keep full preview quality throughout the drag.
 The default limit is 3; the actual modifier keeps its own level.

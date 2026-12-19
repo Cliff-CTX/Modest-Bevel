@@ -136,6 +136,20 @@ def run():
     tool.shift=.02
     tool.segments=4
     tool.refresh_shape()
+    for action in ('bend_angle','bend_direction','profile','twist','profile_bias','segment_bias','mirrored_bias'):
+        k=tool.physical_actions[action]
+        original=tool.settings()
+        event(k);event(k,'RELEASE')
+        event('FOUR',ascii='4')
+        assert tool.numeric_entry and tool.numeric_entry['prop']==action, action
+        event('FIVE',ascii='5')
+        if action=='bend_angle':
+            accept()
+            assert math.isclose(tool.bend_angle,math.pi/4,abs_tol=1e-6)
+            event('Z',ctrl=True);event('Z','RELEASE',ctrl=True)
+        else:
+            cancel()
+        assert tool.settings()==original and not tool.adjustment_activity(), action
     for action in ('profile','twist','profile_bias','segment_bias','mirrored_bias'):
         k=tool.physical_actions[action]
         event(k)
@@ -220,12 +234,36 @@ def run():
     tool.refresh_shape()
     tool.checkpoint()
     count = len(tool.previous_stages)
+    event('T');event('T','RELEASE')
+    event('NUMPAD_2');event('NUMPAD_0');accept()
+    event('SPACE')
+    event('NUMPAD_5')
+    assert tool.numeric_target.chain and math.isclose(tool.twist,math.radians(25),abs_tol=1e-6)
+    cancel();event('SPACE','RELEASE')
+    event('SPACE')
+    event('EQUAL',ascii='=')
+    text('-45')
+    assert all(math.isclose(stage[4][7],-math.pi/4,abs_tol=1e-6)
+               for stage in tool.selection_snapshot()['effective'])
+    accept();event('SPACE','RELEASE')
+    event('Z',ctrl=True);event('Z','RELEASE',ctrl=True)
+    assert math.isclose(tool.twist,math.radians(20),abs_tol=1e-6)
+    event('Z',ctrl=True);event('Z','RELEASE',ctrl=True)
     event(tool.physical_actions['profile'])
     assert gestures.gizmo_hidden(tool)
     event('MOUSEMOVE','NOTHING',x=70)
     assert event('MIDDLEMOUSE')=={'PASS_THROUGH'}
     event(tool.physical_actions['profile'],'RELEASE')
     assert not gestures.gizmo_hidden(tool) and len(tool.previous_stages)==count
+    event('SPACE')
+    event('V');event('V','RELEASE')
+    event('EQUAL',ascii='=')
+    event('NUMPAD_4');event('NUMPAD_5')
+    assert tool.numeric_entry['prop']=='bend_angle' and not tool.numeric_entry['absolute']
+    assert math.isclose(sum(s[4][26] for s in tool.selection_snapshot()['effective']),math.pi/4,abs_tol=1e-6)
+    assert tool.numeric_target.chain
+    cancel()
+    event('SPACE','RELEASE')
     event('SPACE')
     event(tool.physical_actions['twist'])
     event('MOUSEMOVE','NOTHING',x=70)
@@ -245,6 +283,11 @@ def run():
     event('Z','RELEASE',ctrl=True)
     assert tool.twist < 1
     event('UP_ARROW',shift=True)
+    event('V');event('V','RELEASE')
+    event('NUMPAD_4');event('NUMPAD_5')
+    assert tool.numeric_entry['prop']=='bend_angle' and tool.numeric_entry['absolute']
+    cancel()
+    assert not tool.adjustment_activity()
     event('RIGHTMOUSE')
     event('MOUSEMOVE','NOTHING',x=60)
     event('RIGHTMOUSE','RELEASE',x=60)
@@ -277,6 +320,10 @@ def run():
         assert event('NUMPAD_PERIOD') == {'PASS_THROUGH'}
         assert tool.numeric_entry is None
         count = tool.edge_bevel_segments
+        event('D');event('D','RELEASE')
+        event('PERIOD',ascii='.');event('NUMPAD_7')
+        assert math.isclose(tool.edge_bevel_profile,.7,abs_tol=1e-6)
+        cancel()
         scale = context.preferences.system.ui_scale
         event('RIGHTMOUSE')
         event('MOUSEMOVE','NOTHING',x=40+int(12*scale))

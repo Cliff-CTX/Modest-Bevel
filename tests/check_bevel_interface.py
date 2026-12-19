@@ -51,6 +51,27 @@ def run():
             return tool.modal(context, event)
 
         near_right = region.width//2 - 20
+        # A custom navigation binding must use the physical key even when
+        # its plain counterpart is a shaping action.
+        view = context.window_manager.keyconfigs.user.keymaps['3D View']
+        custom = view.keymap_items.new('view3d.view_persportho','D','PRESS',ctrl=True,alt=True,head=True)
+        try:
+            for key, mods in [('MIDDLEMOUSE', {'shift':True}), ('TRACKPADPAN', {}),
+                              ('NDOF_MOTION', {}), ('D', {'ctrl':True,'alt':True})]:
+                send('LEFTMOUSE',delta=near_right)
+                assert tool.drag is not None
+                assert send(key, **mods) == {'PASS_THROUGH'}, (name,key)
+                assert tool.drag is None and tool in sessions.values()
+                send('LEFTMOUSE','RELEASE',delta=near_right)
+        finally:
+            view.keymap_items.remove(custom)
+        send('D')
+        assert send('WHEELUPMOUSE') == {'PASS_THROUGH'}
+        send('D',is_repeat=True)
+        assert tool.adjustment_activity() is None
+        send('D','RELEASE')
+        assert send('D',shift=True,ctrl=True,alt=True,oskey=True) == {'RUNNING_MODAL'}
+        assert tool.adjustment_activity() is None
         assert send('LEFTMOUSE',delta=near_right) == {'RUNNING_MODAL'}
         assert tool.drag is not None
         # Also exercise a changed Blender context, not just out-of-bounds XY.
@@ -105,6 +126,11 @@ def run():
         send('MOUSEMOVE', 'NOTHING')
         assert send('ESC') == {'CANCELLED'}
         assert not sessions
+
+        assert op('INVOKE_DEFAULT') == {'RUNNING_MODAL'}
+        tool = next(iter(sessions.values()))
+        shortcut = send('I',ctrl=True) if name=='polygon' else send('D',shift=True)
+        assert 'PASS_THROUGH' in shortcut and not sessions, (name,shortcut)
 
         # A foreign geometry edit must never be replaced by the live snapshot.
         assert op('INVOKE_DEFAULT') == {'RUNNING_MODAL'}
