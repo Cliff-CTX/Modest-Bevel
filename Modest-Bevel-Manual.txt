@@ -1,11 +1,11 @@
-MODEST BEVEL 0.4.2 BETA
+MODEST BEVEL 0.4.3 BETA
 =======================
 Interactive polygon, edge and vertex beveling for Blender 5.2.3 or newer.
 
 INSTALL
 -------
 Preferences > Get Extensions > menu > Install from Disk.
-Choose modest_bevel-0.4.2.zip, then enable Modest Bevel.
+Choose modest_bevel-0.4.3.zip, then enable Modest Bevel.
 Settings: Preferences > Add-ons > Modest Bevel.
 The Help button at the bottom opens this offline guide in your text viewer.
 Updating from 0.2.0: install this ZIP manually using Install from Disk.
@@ -88,8 +88,8 @@ Double-tap the key to reset its value in the current scope.
 
 SESSION GIZMOS
 All gizmos hide during held or tap-engaged shaping adjustments.
-After release or confirmation, the used function joins the main inset/extrude
-or amount/support gizmo for the rest of that bevel session:
+With Additional Shaping Gizmos enabled, each confirmed adjustment adds
+its handles to the main gizmo for the rest of that bevel session.
 - Profile amount: one curve handle (Polygon, Edge and Vertex).
 - Twist: one ring (Polygon).
 - Bend: angle and direction handles together (Polygon).
@@ -100,8 +100,9 @@ same current/selected/all-stage scope, snapping and Undo as its key.
 A short click tap-engages it; click empty space or the matching key to confirm.
 The numeric value bubble remains; extra gizmo labels stay in the freezer.
 The master Gizmo checkbox controls the base and added handles together.
-Appearance > Gizmo > Additional Shaping Gizmos controls only the added handles.
-It defaults off; the original inset/extrude or amount handles remain available.
+Appearance > Gizmo > Additional Shaping Gizmos is off by default and controls
+only the added handles.
+The original inset/extrude or amount handles remain available.
 Numeric entry and settings popups also hide the handles.
 Profile curvature and spacing need intermediate segment rings.
 The header gives brief hints when current settings prevent a visible effect.
@@ -151,6 +152,10 @@ SUBDIVISION PREVIEW
 -------------------
 Polygon can show supported native modifier stacks while retaining its control cage.
 Appearance > Polygon Surface: Modifier Preview and Preview Level Limit.
+Adaptive Stage Preview is on by default. When Subdivision is the only visible
+modifier and its preview takes over 33 ms, selected-stage and Space adjustments
+temporarily use level 1. Ending the adjustment restores the usual preview limit.
+Disable this option to keep full preview quality throughout the drag.
 The default limit is 3; the actual modifier keeps its own level.
 Use a single-user mesh. See the modifier sections below for supported stacks
 and fallback conditions. High subdivision levels take longer to update.

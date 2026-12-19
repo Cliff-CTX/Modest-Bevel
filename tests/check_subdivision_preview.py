@@ -82,6 +82,22 @@ def run():
         ev.to_mesh_clear()
     send('R');send('R','RELEASE')
     tool.shift=.4;tool.refresh_shape()
+    send('SPACE')
+    send('V')
+    tool.subdivision.last_seconds = .090  # deterministic slow frame
+    send('MOUSEMOVE','NOTHING',delta=40)
+    light = tool.subdivision.face_count
+    assert mod.levels == 2
+    tool.subdivision.last_seconds = .001
+    send('MOUSEMOVE','NOTHING',delta=60)
+    assert tool.subdivision.face_count == light
+    send('V','RELEASE',delta=60)
+    full = tool.subdivision.face_count
+    assert full == (light if globals().get('WITH_SMOOTH_MODIFIER') else light*4), (light,full)
+    assert mod.levels == 2
+    send('SPACE','RELEASE')
+    send('Z',ctrl=True)
+    send('Z','RELEASE',ctrl=True)
     send('UP_ARROW');send('UP_ARROW','RELEASE')
     assert tool.active_stage_surface is not None
     assert tool.subdiv_surface is not None

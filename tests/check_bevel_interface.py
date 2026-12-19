@@ -58,10 +58,12 @@ def run():
                         and any(r.type=='WINDOW' for r in a.regions))
         neighbor_region = next(r for r in neighbor.regions if r.type=='WINDOW')
         with context.temp_override(area=neighbor,region=neighbor_region):
+            assert send('INBETWEEN_MOUSEMOVE', 'NOTHING', outside=True) == {'RUNNING_MODAL'}
             assert send('MOUSEMOVE', 'NOTHING', outside=True) == {'RUNNING_MODAL'}
         assert tool.drag is not None and tool in sessions.values()
         assert send('LEFTMOUSE','RELEASE',outside=True) == {'RUNNING_MODAL'}
         assert tool.drag is None and tool in sessions.values()
+        assert send('INBETWEEN_MOUSEMOVE', 'NOTHING', outside=True) == {'PASS_THROUGH'}
         assert send('MOUSEMOVE', 'NOTHING', outside=True) == {'PASS_THROUGH'}
         # Preferences clicks, typing and Escape belong to that UI, not the bevel.
         for key in ('LEFTMOUSE', 'T', 'NUMPAD_2', 'ESC'):

@@ -37,7 +37,7 @@ class SessionTests(unittest.TestCase):
         self.feedback_result = self.interface_result = self.gizmo_result = None
         self.alive = True
         self.hidden = False
-        self.fail = False
+        self.fail_handle = False
         def record(name):
             def call(*args):
                 self.calls.append(name)
@@ -45,7 +45,7 @@ class SessionTests(unittest.TestCase):
         def handle(*args):
             self.calls.append('handle')
             self.hidden = True
-            if self.fail:
+            if self.fail_handle:
                 raise ValueError('bad gesture')
             return self.result
         @contextmanager
@@ -87,6 +87,18 @@ class SessionTests(unittest.TestCase):
 
     def run_event(self):
         return self.module.modal(self.tool, None, self.event)
+
+    def test_intermediate_motion_skips_processing_without_losing_capture(self):
+        self.event.type = 'INBETWEEN_MOUSEMOVE'
+        for key in (None, 'V', 'LEFTMOUSE', 'RIGHTMOUSE'):
+            self.tool.interface_drag_key = key
+            self.assertEqual(self.run_event(), {'RUNNING_MODAL'} if key else {'PASS_THROUGH'})
+            self.assertEqual(self.tool.interface_drag_key, key)
+            self.assertEqual(self.calls, [])
+        self.event.type = 'MOUSEMOVE'
+        self.run_event()
+        self.assertIn('handle', self.calls)
+        self.assertIn('readout', self.calls)
 
     def test_running_order_and_redraw_after_state_change(self):
         self.assertEqual(self.run_event(), {'RUNNING_MODAL'})
@@ -135,7 +147,7 @@ class SessionTests(unittest.TestCase):
                 self.assertEqual(self.calls[-3:], ['group', 'capture', 'exit'])
 
     def test_error_unwinds_gesture_before_cleanup_and_report(self):
-        self.fail = True
+        self.fail_handle = True
         self.assertEqual(self.run_event(), {'CANCELLED'})
         self.assertEqual(self.calls[-4:], ['handle', 'exit', 'cleanup', 'report'])
 

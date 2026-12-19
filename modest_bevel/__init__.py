@@ -47,6 +47,8 @@ class MODESTBEVEL_Preferences(bevel_feedback.FeedbackPreferences, update_ui.Upda
     polygon_bevel_subdivision_limit: IntProperty(name='Preview Level Limit', default=3, min=1, max=11, soft_max=4,
             update=bevel_gestures.redraw_gizmos,
             description='Maximum subdivision level for the temporary preview. The actual modifier and applied result keep their own levels')
+    polygon_bevel_fast_stage_preview: BoolProperty(name='Adaptive Stage Preview', default=True,
+            description='For slow Subdivision-only previews, use level 1 while adjusting selected or all stages. Restore preview quality on release')
     polygon_bevel_clean_overlap: BoolProperty(name='Clean Overlap Preview', default=True, update=bevel_gestures.redraw_gizmos,
             description='Stabilize coincident preview surfaces, favoring newer stages and the cap. Geometry and wire depth stay unchanged')
     polygon_bevel_overlap_strength: FloatProperty(name='Overlap Separation', default=1., min=.25, max=8., precision=2,

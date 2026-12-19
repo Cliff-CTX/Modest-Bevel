@@ -12,6 +12,10 @@ from . import bevel_numbers, bevel_readout, bevel_feedback, bevel_status
 
 
 def modal(tool, context, event):
+    # Bevel uses the latest MOUSEMOVE, never the path between samples.
+    # Keep captured drags private and leave other editors' samples alone.
+    if event.type == 'INBETWEEN_MOUSEMOVE':
+        return {'RUNNING_MODAL'} if getattr(tool, 'interface_drag_key', None) else {'PASS_THROUGH'}
     event = translate(tool, event)
     try:
         feedback_result = bevel_feedback.input_event(tool, context, event)

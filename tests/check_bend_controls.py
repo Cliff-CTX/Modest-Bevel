@@ -103,7 +103,18 @@ def run():
     tap('PAGE_DOWN'); tap('PAGE_DOWN')
     assert not tool.stage_selection.active
     send('SPACE')
-    tap('V'); send('MOUSEMOVE','NOTHING',x=220); tap('V',x=220)
+    lengths = [len(h) for h in tool.previous_stages]
+    tap('V')
+    first_batch = None
+    for x in range(60, 221, 20):
+        send('MOUSEMOVE','NOTHING',x=x)
+        if first_batch is None:
+            first_batch = tool.batch
+        assert tool.batch is first_batch, 'Rebuilt unseen previews during one event burst'
+    tap('V',x=220)
+    assert tool.batch is not first_batch, 'Release did not flush the last movement'
+    after = [len(h) for h in tool.previous_stages]
+    assert after == [n + 1 for n in lengths], (lengths, after)
     states = tool.selection_snapshot()['effective']
     assert math.isclose(sum(s[4][26] for s in states), math.pi/2, abs_tol=1e-6)
     tap('C'); send('MOUSEMOVE','NOTHING',x=220); tap('C',x=220)

@@ -5,11 +5,9 @@ SHAPING KEYS
 - Tap a key, then move the mouse. LMB or the same key confirms.
 - Alternatively, hold the key and move; release to stop.
 - Double-tap resets that property.
-- Gizmos hide during shaping adjustments. After confirmation, Profile, Twist
-  and Bend handles join the main gizmo for the rest of the session.
-  Click and drag them to adjust again. Biases have no additional gizmos.
-- Appearance > Gizmo > Additional Shaping Gizmos toggles those additions;
-  the original inset/extrude handles remain when it is off.
+- Gizmos hide during shaping adjustments. Enable Appearance > Gizmo >
+  Additional Shaping Gizmos to keep Profile, Twist and Bend handles after
+  confirmation for the rest of the session. This option is off by default.
 
 START BEVELING
 - Select faces, edges or vertices in Edit Mode, then press B.
@@ -88,3 +86,6 @@ Feature and shortcut changes take effect on the next bevel.
 
 - Shrinkwrap previews the evaluated target surface natively, including projection,
   offsets and groups. Controls stay on the original mesh; complex targets may fall back.
+
+- Slow Subdivision-only previews can drop to level 1 during stage adjustments.
+  Toggle Adaptive Stage Preview under Appearance > Polygon Surface.

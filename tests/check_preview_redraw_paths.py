@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import bpy,bmesh
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 phase=0;step=0;tool=None;observer=None;painted={};target=None;deadline=0.;regions=[]
-cases=('select','extend','current','repeat','remove','undo','redo','history','restore','transform','settings','appearance')
+cases=('select','extend','current','repeat','remove','undo','redo','history','restore','transform','settings','appearance','bend burst')
 
 
 def tick():
@@ -23,8 +23,8 @@ def tick():
                 return (tool.settings(),len(tool.previous_stages),tool.stage_selection.cursor,
                         tool.stage_selection.anchor,tool.stack_position,prefs.polygon_bevel_wire_opacity,
                         tuple(tuple(row) for row in tool.obj.matrix_world))
-            def send(key,value='PRESS',shift=False,ctrl=False,outside=False):
-                x=region.width+10 if outside else 100
+            def send(key,value='PRESS',shift=False,ctrl=False,outside=False,x=100):
+                if outside:x=region.width+10
                 return tool.modal(ctx,SimpleNamespace(type=key,value=value,mouse_x=region.x+x,mouse_y=region.y+100,
                     mouse_region_x=x,mouse_region_y=100,ctrl=ctrl,alt=False,shift=shift,oskey=False,is_repeat=False,ascii=''))
             if phase==1:
@@ -47,6 +47,8 @@ def tick():
                 shelf.entries.clear();shelf.remember(tool.stack_recipe(ctx))
                 regions=[next(r for r in a.regions if r.type=='WINDOW').as_pointer() for a in window.screen.areas if a.type=='VIEW_3D']
                 def record_paint():
+                    if tool.chain_gesture and 'pending_preview' in tool.chain_gesture:
+                        return
                     if bpy.context.region.as_pointer() in regions:
                         painted.setdefault(bpy.context.region.as_pointer(),[]).append(stamp())
                 observer=bpy.types.SpaceView3D.draw_handler_add(record_paint,(),'WINDOW','POST_PIXEL')
@@ -83,6 +85,13 @@ def tick():
                         bpy.ops.mesh.modestbevel_polygon_bevel_settings('INVOKE_DEFAULT')
                     finally:klass.invoke=original
                 elif case=='appearance':prefs.polygon_bevel_wire_opacity=.4
+                elif case=='bend burst':
+                    send('SPACE');send('V')
+                    send('MOUSEMOVE','NOTHING',x=120)
+                    first=tool.batch
+                    for x in range(121,151):
+                        send('MOUSEMOVE','NOTHING',x=x)
+                    assert tool.batch is first and tool.chain_gesture['pending_preview']
                 target=stamp();assert target!=before,('Case did not exercise a state change',case)
                 deadline=time.monotonic()+1;phase=3;return .2
             if phase==3:
@@ -91,6 +100,9 @@ def tick():
                     assert time.monotonic()<deadline,('Reference view did not repaint',cases[step],missing)
                     return .1
                 print('PAINTED',cases[step],len(regions),'views',flush=True)
+                if cases[step]=='bend burst':
+                    assert tool.chain_gesture and 'pending_preview' not in tool.chain_gesture
+                    send('V','RELEASE',x=150);send('SPACE','RELEASE',x=150)
                 step+=1
                 if step<len(cases):phase=2;return .1
                 bpy.types.SpaceView3D.draw_handler_remove(observer,'WINDOW');tool.cleanup()

@@ -862,7 +862,7 @@ class LiveBevel(BevelViewport):
                 self.update_header()
             return {'RUNNING_MODAL'}
         if press and not snap_event and not event.is_repeat and not key.startswith('TIMER') and key not in {
-                'MOUSEMOVE','INBETWEEN_MOUSEMOVE','WINDOW_DEACTIVATE'}:
+                'MOUSEMOVE','WINDOW_DEACTIVATE'}:
             return self.finish() | {'PASS_THROUGH'}
         if (key == 'MOUSEMOVE' or snap_event) and self.drag:
             d = self.drag

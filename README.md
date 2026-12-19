@@ -1,6 +1,6 @@
 # Modest Bevel
 
-**0.4.2 beta:** optional feature sections start unchecked on a fresh install.
+**0.4.3 beta:** optional feature sections start unchecked on a fresh install.
 Core Polygon, Edge and Vertex Bevel remain enabled. Open Preferences to add
 features at your own pace; saved explicit preferences are respected.
 The Help button at the bottom of preferences opens the bundled offline

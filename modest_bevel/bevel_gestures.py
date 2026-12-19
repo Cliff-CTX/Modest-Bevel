@@ -196,7 +196,7 @@ def draw_appearance_preferences(layout, prefs):
     if body is None:
         return
     groups = (
-        ('Polygon Surface', ('polygon_bevel_use_subdivision','polygon_bevel_subdivision_limit','polygon_bevel_use_matcap','polygon_bevel_surface_tint','polygon_bevel_surface_brightness',
+        ('Polygon Surface', ('polygon_bevel_use_subdivision','polygon_bevel_subdivision_limit','polygon_bevel_fast_stage_preview','polygon_bevel_use_matcap','polygon_bevel_surface_tint','polygon_bevel_surface_brightness',
             'polygon_bevel_clean_overlap','polygon_bevel_overlap_strength')),
         ('Polygon Lines & Occlusion', ('polygon_bevel_wire_color','polygon_bevel_wire_opacity',
             'polygon_bevel_hidden_color','polygon_bevel_hidden_opacity',
@@ -218,7 +218,7 @@ def draw_appearance_preferences(layout, prefs):
                     row.enabled = not prefs.polygon_bevel_use_blender_width
                 elif name == 'polygon_bevel_overlap_strength':
                     row.enabled = prefs.polygon_bevel_clean_overlap
-                elif name == 'polygon_bevel_subdivision_limit':
+                elif name in {'polygon_bevel_subdivision_limit','polygon_bevel_fast_stage_preview'}:
                     row.enabled = prefs.polygon_bevel_use_subdivision
                 row.prop(prefs,name)
 

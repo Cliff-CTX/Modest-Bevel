@@ -565,13 +565,23 @@ class MODESTBEVEL_OT_polygon_bevel(PolygonStackHistory, BevelViewport, InsetOpti
         activity=self.adjustment_activity()
         return activity.readout_property if activity else None
 
-    def refresh_shape(self):
+    def refresh_shape(self, *, gesture=None):
         self.segments = activation_segments(self.segments, self.bend_angle, self.bend_activation_angle)
         self.bend_activation_angle = self.bend_angle
         if self.bend_angle and not self.shift:
             self.action_hint = 'Add extrusion to bend this stage'
         self.has_value = self.has_shape()
         self.adopt_stack_history(bpy.context)
+        if gesture is not None and gesture is self.chain_gesture:
+            # Keep the first response immediate. Subsequent samples update the
+            # actual stages now, but build only the latest preview per event burst.
+            if gesture.get('preview_started'):
+                self.queue_stage_preview(gesture)
+                return
+            gesture['preview_started'] = True
+        self.refresh_surface()
+
+    def refresh_surface(self):
         if self.has_value or (self.all_stages_preview() and self.previous_stages):
             self.preview()
         else:
@@ -579,6 +589,28 @@ class MODESTBEVEL_OT_polygon_bevel(PolygonStackHistory, BevelViewport, InsetOpti
             self.handle_center = self.center.copy()
             self.idle_surface()
             self.header()
+
+    def queue_stage_preview(self, gesture):
+        if 'pending_preview' in gesture:
+            return
+        mesh_key = self.mesh_key
+
+        def flush():
+            gesture.pop('pending_preview', None)
+            if _sessions.get(mesh_key) is not self or self.chain_gesture is not gesture:
+                return
+            with bpy.context.temp_override(window=self.window, area=self.area, region=self.region):
+                if bpy.context.edit_object == self.obj and self.obj.data == self.mesh:
+                    self.refresh_surface()
+
+        gesture['pending_preview'] = flush
+        bpy.app.timers.register(flush)
+
+    def cancel_stage_preview(self):
+        pending = self.chain_gesture and self.chain_gesture.pop('pending_preview', None)
+        if pending and bpy.app.timers.is_registered(pending):
+            bpy.app.timers.unregister(pending)
+        return bool(pending)
 
     def all_stages_preview(self):
         return self.stage_selection.active or self.chain_started is not None or bool(self.numeric_entry and self.numeric_entry['chain'])
@@ -653,7 +685,8 @@ class MODESTBEVEL_OT_polygon_bevel(PolygonStackHistory, BevelViewport, InsetOpti
             if anchor.is_valid:
                 self.handle_center = anchor.calc_center_median()
             edges = {edge for face in caps + walls if face.is_valid for edge in face.edges}
-            points = [self.obj.matrix_world @ v.co for edge in edges for v in edge.verts]
+            matrix = self.obj.matrix_world
+            points = [matrix @ v.co for edge in edges for v in edge.verts]
             self.batch = batch_for_shader(self.shader, 'LINES', {'pos': points}) if points else None
             if replay:
                 self.surface = self.surface_batch(bm, caps, walls, caps)
@@ -696,7 +729,8 @@ class MODESTBEVEL_OT_polygon_bevel(PolygonStackHistory, BevelViewport, InsetOpti
     def outline_points(self, caps, individual=False):
         cap_set = set(caps)
         edges = {edge for face in caps for edge in face.edges}
-        return [self.obj.matrix_world @ v.co for e in edges
+        matrix = self.obj.matrix_world
+        return [matrix @ v.co for e in edges
                 if individual or sum(f in cap_set for f in e.link_faces) == 1 for v in e.verts]
 
     def surface_batch(self, bm, faces, walls=None, cap_faces=()):
@@ -759,12 +793,22 @@ class MODESTBEVEL_OT_polygon_bevel(PolygonStackHistory, BevelViewport, InsetOpti
                 f[layer] = ((CAP if f in caps else 0)|(SPAN if f in span_faces else 0)|
                             (ACTIVE if f in active_faces else 0)|(HIDDEN if f.hide else 0))
             try:
-                with self.subdivision.evaluate(bm,prefs.polygon_bevel_subdivision_limit) as mesh:
+                limit = prefs.polygon_bevel_subdivision_limit
+                gesture = self.chain_gesture
+                if (gesture and gesture['moved'] and prefs.polygon_bevel_fast_stage_preview
+                        and len(settings) == 1 and settings[0]['type'] == 'SUBSURF'
+                        and min(limit, settings[0]['properties']['levels']) > 1):
+                    # Latch until release so a fast reduced frame can't trigger oscillation.
+                    if gesture.get('light_preview') or self.subdivision.last_seconds > 1/30:
+                        gesture['light_preview'] = True
+                        limit = 1
+                with self.subdivision.evaluate(bm,limit) as mesh:
                     if mesh is not None:
                         self.subdiv_surface,self.span_surface,self.active_stage_surface = mesh_batches(self,mesh,PREVIEW_ORDER_LAYER)
                 if self.subdiv_surface is not None:
                     rank = bm.faces.layers.int.get(PREVIEW_ORDER_LAYER)
-                    points = [self.obj.matrix_world@v.co for e in bm.edges if not e.hide
+                    matrix = self.obj.matrix_world
+                    points = [matrix @ v.co for e in bm.edges if not e.hide
                               and not any(f[rank]>0 for f in e.link_faces) for v in e.verts]
                     self.source_cage = batch_for_shader(self.shader,'LINES',{'pos':points}) if points else None
                 elif self.subdivision.reason:
@@ -1012,6 +1056,7 @@ class MODESTBEVEL_OT_polygon_bevel(PolygonStackHistory, BevelViewport, InsetOpti
             gpu.state.depth_test_set(depth)
 
     def cleanup(self):
+        self.cancel_stage_preview()
         self.modifier_mask.restore()
         bevel_status.clear(self)
         bevel_feedback.cleanup(self)
@@ -1066,11 +1111,11 @@ class MODESTBEVEL_OT_polygon_bevel(PolygonStackHistory, BevelViewport, InsetOpti
     def pause_interaction(self, context):
         bevel_feedback.pause(self, context)
         self.clear_gizmo_input()
-        self.subdivision.clear()
         if self.numeric_entry:
             bevel_numbers.close(self, False)
         self.clear_apply_timer()
         self.end_chain_gesture()
+        self.subdivision.clear()
         self.chain_adjustment.cancel()
         self.chain_tap = None
         if self.chain_started is not None:
@@ -1212,7 +1257,8 @@ class MODESTBEVEL_OT_polygon_bevel(PolygonStackHistory, BevelViewport, InsetOpti
             self.base.select_flush_mode()
             self.base.normal_update()
             edges = {edge for face in walls for edge in face.edges}
-            coords = [self.obj.matrix_world @ v.co for edge in edges for v in edge.verts]
+            matrix = self.obj.matrix_world
+            coords = [matrix @ v.co for edge in edges for v in edge.verts]
             wire = batch_for_shader(self.shader, 'LINES', {'pos': coords}) if coords else None
             self.stage_batches[-1] = (wire, self.surface_batch(self.base,walls), True)
         self.set_anchor(self.base, caps)
@@ -1412,7 +1458,7 @@ class MODESTBEVEL_OT_polygon_bevel(PolygonStackHistory, BevelViewport, InsetOpti
         if not delta and not reset:
             self.previous_stages = list(gesture['prefix'])
             self.restore_settings(gesture['states'][-1])
-            self.refresh_shape()
+            self.refresh_shape(gesture=gesture)
             return
         updated = []
         for i, (raw, effective) in enumerate(zip(gesture['states'], gesture['effective'])):
@@ -1469,7 +1515,7 @@ class MODESTBEVEL_OT_polygon_bevel(PolygonStackHistory, BevelViewport, InsetOpti
                 self.previous_stages = updated
                 self.inset, self.shift, self.segments = state[:3]
                 self.set_options(opts)
-        self.refresh_shape()
+        self.refresh_shape(gesture=gesture)
 
     def change_chain_bend(self, gesture, prop, delta, reset):
         first, last = gesture.get('selection') or (0, len(gesture['states'])-1)
@@ -1485,6 +1531,8 @@ class MODESTBEVEL_OT_polygon_bevel(PolygonStackHistory, BevelViewport, InsetOpti
             self.action_hint = 'Add extrusion to bend this selection'
             self.header()
             return
+        # Replace the in-progress checkpoint on each move, keeping earlier gestures.
+        self.previous_stages = list(gesture['prefix'])
         twist = 0.
         for i in range(first, last+1):
             state = list(gesture['states'][i])
@@ -1499,12 +1547,16 @@ class MODESTBEVEL_OT_polygon_bevel(PolygonStackHistory, BevelViewport, InsetOpti
             twist += opts[Option.TWIST]
             state[4] = tuple(opts)
             self.store_selection_state(i, tuple(state))
-        self.refresh_shape()
+        self.refresh_shape(gesture=gesture)
 
-    def end_chain_gesture(self):
-        if self.chain_gesture and self.chain_gesture['moved']:
+    def end_chain_gesture(self, *, refresh=True):
+        gesture = self.chain_gesture
+        pending = self.cancel_stage_preview()
+        if gesture and gesture['moved']:
             self.checkpoint()
         self.chain_gesture = None
+        if refresh and gesture and (pending or gesture.get('light_preview')):
+            self.refresh_surface()
 
     def chain_input(self, context, event):
         walking = self.stage_selection.active and self.chain_started is None
@@ -1528,7 +1580,7 @@ class MODESTBEVEL_OT_polygon_bevel(PolygonStackHistory, BevelViewport, InsetOpti
             return None
         if not walking and key == self.action_keys['all_stages'] and event.value == 'RELEASE':
             tap = key == self.action_keys['all_stages'] and not self.chain_used and now-self.chain_started <= interval
-            self.end_chain_gesture()
+            self.end_chain_gesture(refresh=False)
             self.chain_adjustment.cancel()
             self.chain_started = None
             if any(a is not b for a,b in zip(self.previous_stages,self.chain_initial_prefix)):
